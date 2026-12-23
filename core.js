@@ -34,25 +34,50 @@
       return ENTITIES[e] ?? all;
     });
 
+  /** 從頭掃到尾一次的簡單解析器；遇到沒關閉或不合法的標記直接報錯，不回頭重試 */
   function parseXml(src) {
     const doc = { name: '#doc', attrs: {}, children: [], text: '' };
     const stack = [doc];
-    const re =
-      /<!--[\s\S]*?-->|<!\[CDATA\[([\s\S]*?)\]\]>|<\?[\s\S]*?\?>|<!DOCTYPE(?:[^>[]|\[[\s\S]*?\])*>|<\/([^\s>]+)\s*>|<([^\s/>!?]+)((?:\s+[^\s=>/]+\s*=\s*(?:"[^"]*"|'[^']*'))*)\s*(\/?)>|([^<]+)/gi;
-    let m;
-    while ((m = re.exec(src))) {
+    const tag = /<(\/?)([^\s/>!?=]+)((?:\s+[^\s=>/]+\s*=\s*(?:"[^"]*"|'[^']*'))*)\s*(\/?)>/y;
+    const broken = () => new Error('這個 XML 檔案不完整或格式有誤。');
+    const until = (mark, from) => {
+      const end = src.indexOf(mark, from);
+      if (end < 0) throw broken();
+      return end;
+    };
+    let p = 0;
+    while (p < src.length) {
       const top = stack[stack.length - 1];
-      if (m[1] !== undefined) top.text += m[1];
-      else if (m[2]) {
-        if (stack.length > 1) stack.pop();
-      } else if (m[3]) {
-        const node = { name: m[3], attrs: {}, children: [], text: '' };
-        for (const a of m[4].matchAll(/([^\s=]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)) {
-          node.attrs[a[1]] = decodeEntities(a[2] ?? a[3] ?? '');
+      if (src[p] !== '<') {
+        let end = src.indexOf('<', p);
+        if (end < 0) end = src.length;
+        top.text += decodeEntities(src.slice(p, end));
+        p = end;
+      } else if (src.startsWith('<!--', p)) p = until('-->', p + 4) + 3;
+      else if (src.startsWith('<![CDATA[', p)) {
+        const end = until(']]>', p + 9);
+        top.text += src.slice(p + 9, end);
+        p = end + 3;
+      } else if (src.startsWith('<?', p)) p = until('?>', p + 2) + 2;
+      else if (src.startsWith('<!', p)) {
+        // DOCTYPE：有內部子集就先跳到 ]，再找結尾的 >
+        const close = until('>', p);
+        const sub = src.indexOf('[', p);
+        p = sub >= 0 && sub < close ? until('>', until(']', sub)) + 1 : close + 1;
+      } else {
+        tag.lastIndex = p;
+        const m = tag.exec(src);
+        if (!m) throw broken();
+        p = tag.lastIndex;
+        if (m[1]) {
+          if (stack.length > 1) stack.pop();
+          continue;
         }
+        const node = { name: m[2], attrs: {}, children: [], text: '' };
+        for (const a of m[3].matchAll(/([^\s=]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)) node.attrs[a[1]] = decodeEntities(a[2] ?? a[3] ?? '');
         top.children.push(node);
-        if (!m[5]) stack.push(node);
-      } else if (m[6]) top.text += decodeEntities(m[6]);
+        if (!m[4]) stack.push(node);
+      }
     }
     return doc;
   }
@@ -126,6 +151,9 @@
 
   // ───────────────────────── MusicXML ─────────────────────────
 
+  /** 拍號不合理就回傳 null，由呼叫端沿用前一個 */
+  const timeSig = (n, d) => (n >= 1 && n <= 64 && [1, 2, 4, 8, 16, 32, 64].includes(d) ? { num: n, den: d } : null);
+
   const STEP = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
   const DYN = { pppp: 1, ppp: 1, pp: 2, p: 3, mp: 4, mf: 5, f: 6, ff: 7, fff: 8, ffff: 8 };
   const BEAT_UNIT = { whole: 4, half: 2, quarter: 1, eighth: 0.5, '16th': 0.25 };
@@ -161,7 +189,7 @@
           const t = kid(el, 'time');
           if (t && kid(t, 'beats')) {
             const beats = txt(t, 'beats').split('+').reduce((s, v) => s + num(v), 0);
-            time = { num: beats || 4, den: num(txt(t, 'beat-type'), 4) || 4 };
+            time = timeSig(beats, num(txt(t, 'beat-type'), 4)) || time;
           }
           const tr = kid(el, 'transpose');
           if (tr) transpose = num(txt(tr, 'chromatic')) + 12 * num(txt(tr, 'octave-change'));
@@ -348,6 +376,7 @@
     if (dv.byteLength < 14 || tag(0) !== 'MThd') throw new Error('這不是 MIDI 檔。');
     const nTracks = dv.getUint16(10);
     const ppq = dv.getUint16(12);
+    if (!ppq) throw new Error('這個 MIDI 檔的時間設定有誤。');
     if (ppq & 0x8000) throw new Error('這個 MIDI 用的是影片時間碼格式，不支援。');
     const tempos = [];
     const sigs = [];
@@ -378,7 +407,10 @@
           const type = dv.getUint8(p++);
           const len = vlq();
           if (type === 0x51) tempos.push({ beat: tick / ppq, bpm: 6e7 / ((dv.getUint8(p) << 16) | dv.getUint16(p + 1)) });
-          else if (type === 0x58) sigs.push({ beat: tick / ppq, num: dv.getUint8(p), den: 2 ** dv.getUint8(p + 1) });
+          else if (type === 0x58) {
+            const sig = timeSig(dv.getUint8(p), 2 ** dv.getUint8(p + 1));
+            if (sig) sigs.push({ beat: tick / ppq, ...sig });
+          }
           else if (type === 0x03 && !title) title = decodeText(dv.buffer.slice(dv.byteOffset + p, dv.byteOffset + p + len)).trim();
           p += len;
         } else if (b === 0xf0 || b === 0xf7) p += vlq();
@@ -425,7 +457,8 @@
       seen.set(n.midi, n);
       notes.push(n);
     }
-    const last = Math.max(...notes.map((n) => n.beat + n.dur));
+    const last = notes.reduce((m, n) => Math.max(m, n.beat + n.dur), 0);
+    checkLength(last);
     sigs.sort((a, b) => a.beat - b.beat);
     if (!sigs.length || sigs[0].beat > 0) sigs.unshift({ beat: 0, num: 4, den: 4 });
     const measures = [];
@@ -445,16 +478,22 @@
     return finishScore({ title, composer: '', source: 'midi', notes, graces: [], measures, tempos, dyns: [], hasRepeat: false });
   }
 
+  const MAX_BEATS = 20000; // 每分鐘 100 拍約 3 小時，正常曲子碰不到
+  function checkLength(beats) {
+    if (!(beats >= 0 && beats <= MAX_BEATS)) throw new Error('這份樂譜長得不合理，檔案可能壞了。');
+  }
+
   function finishScore(s) {
     if (!s.notes.length) throw new Error('這份樂譜裡沒有可以彈的音符。');
+    const end = s.measures[s.measures.length - 1];
+    checkLength(end.beat + end.len);
+    s.tempos = s.tempos.filter((t) => t.bpm >= 5 && t.bpm <= 1000);
     s.tempos.sort((a, b) => a.beat - b.beat);
     s.tempoGuessed = !s.tempos.length;
     if (!s.tempos.length) s.tempos.push({ beat: 0, bpm: 96 });
     if (s.tempos[0].beat > 0) s.tempos.unshift({ beat: 0, bpm: s.tempos[0].bpm });
     s.dyns.sort((a, b) => a.beat - b.beat);
     s.notes.forEach((n, i) => { n.id = i; });
-    s.low = Math.min(...s.notes.map((n) => n.midi));
-    s.high = Math.max(...s.notes.map((n) => n.midi));
     return s;
   }
 

@@ -76,6 +76,28 @@ test('連結線併成一個音，和弦與 backup 時間正確', () => {
   assert.deepEqual(s.notes.map((n) => [n.beat, n.midi, n.dur]), [[0, 52, 2], [0, 55, 2], [0, 60, 8], [2, 53, 2]]);
 });
 
+test('壞檔會很快報錯，不會卡住', () => {
+  const quick = (fn, re) => { const t = performance.now(); assert.throws(fn, re); assert.ok(performance.now() - t < 500); };
+  quick(() => C.parseMusicXml('<!--'.repeat(200000)), /不完整/);
+  quick(() => C.parseMusicXml('<!DOCTYPE ' + '[]'.repeat(200000)), /不完整/);
+  quick(() => C.parseMusicXml('<a b="'.repeat(200000)), /不完整/);
+  quick(() => C.parseMusicXml('https://example.com/x'), /不是 MusicXML/);
+  quick(() => C.parseMusicXml(wrap(`<measure number="1">${ATTR}${N('C', 4, 1e12)}</measure>`)), /不合理/);
+  const midi = (...ev) => { const b = [...ev, 0, 0xff, 0x2f, 0]; return Uint8Array.from([0x4d, 0x54, 0x68, 0x64, 0, 0, 0, 6, 0, 0, 0, 1, 0, 96, 0x4d, 0x54, 0x72, 0x6b, 0, 0, 0, b.length, ...b]).buffer; };
+  // 拍號 0/4 與 4/2^255 都要忽略，當 4/4
+  for (const sig of [[0, 2], [4, 255]]) assert.equal(C.parseMidi(midi(0, 0xff, 0x58, 4, ...sig, 24, 8, 0, 0x90, 60, 80, 96, 0x80, 60, 0)).measures[0].len, 4);
+  quick(() => C.parseMidi(midi(0xff, 0xff, 0xff, 0x7f, 0x90, 60, 80, 96, 0x80, 60, 0)), /不合理/);
+  const odd = C.parseMusicXml(wrap(`<measure number="1"><attributes><divisions>1</divisions><time><beats>4</beats><beat-type>1000000000</beat-type></time></attributes>${N('C', 4, 4)}</measure>`));
+  assert.equal(odd.measures[0].den, 4);
+});
+
+test('DOCTYPE 內部子集與 CDATA', () => {
+  const d = C.parseXml('<!DOCTYPE a [ <!ENTITY x "y"> ]><a k="1&amp;2"><![CDATA[<b>]]><c/></a>');
+  assert.equal(d.children[0].attrs.k, '1&2');
+  assert.equal(d.children[0].text, '<b>');
+  assert.equal(d.children[0].children[0].name, 'c');
+});
+
 test('MXL 解壓', async () => {
   const xml = Buffer.from(songs[0].xml);
   const data = zlib.deflateRawSync(xml);

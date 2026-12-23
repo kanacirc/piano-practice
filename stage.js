@@ -381,7 +381,10 @@
         drawPartNames: false, autoBeam: true, disableCursor: true, drawingParameters: 'compacttight',
         defaultColorMusic: NOTE_INK, drawMeasureNumbers: true, drawMetronomeMarks: true,
       });
-      await this.osmd.load(xml);
+      // 給 Document 而不是字串：OSMD 會把看起來不像 XML 的短字串當成網址去抓
+      const doc = new DOMParser().parseFromString(xml.replace(/^\uFEFF/, '').trim(), 'application/xml');
+      if (doc.querySelector('parsererror') || doc.documentElement.nodeName !== 'score-partwise') throw new Error('不是有效的 MusicXML');
+      await this.osmd.load(doc);
       this.render(zoom);
     }
     render(zoom = this.zoom) {
