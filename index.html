@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#101822">
+<title>琴鍵闖關</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body data-screen="home">
+
+<header class="top">
+  <h1>琴鍵闖關</h1>
+  <button id="midiChip" class="chip" type="button"><i></i><span>連接鋼琴</span></button>
+  <button id="openSettings" class="chip" type="button">設定</button>
+</header>
+
+<main id="home" class="screen">
+  <section class="songs" aria-labelledby="songsTitle">
+    <div class="row-head">
+      <h2 id="songsTitle">選曲</h2>
+      <button id="importBtn" class="key small" type="button">匯入樂譜</button>
+      <input id="importFile" type="file" multiple hidden>
+    </div>
+    <ul id="songList"></ul>
+    <p class="hint">可匯入 MusicXML（.musicxml、.xml、.mxl）或 MIDI（.mid），也可以直接把檔案拖進來。</p>
+  </section>
+
+  <section class="setup" aria-label="這次怎麼彈">
+    <div class="song-head">
+      <div>
+        <h2 id="songTitle"></h2>
+        <p id="songMeta"></p>
+      </div>
+      <button id="removeSong" class="text-btn" type="button" hidden>移除這首</button>
+    </div>
+
+    <fieldset class="modes">
+      <legend>玩法</legend>
+      <label><input type="radio" name="mode" value="timed"><span><b>跟拍挑戰</b><small>音符照速度落下，跟著節拍器彈</small></span></label>
+      <label><input type="radio" name="mode" value="free"><span><b>自由彈</b><small>譜會等你，停下來或重彈都跟得上</small></span></label>
+    </fieldset>
+
+    <div class="opts">
+      <fieldset class="seg"><legend>彈哪隻手</legend>
+        <label><input type="radio" name="hands" value="both"><span>雙手</span></label>
+        <label><input type="radio" name="hands" value="R"><span>右手</span></label>
+        <label><input type="radio" name="hands" value="L"><span>左手</span></label>
+      </fieldset>
+      <fieldset class="seg"><legend>畫面</legend>
+        <label><input type="radio" name="view" value="fall"><span>落下音符</span></label>
+        <label><input type="radio" name="view" value="sheet"><span>五線譜</span></label>
+      </fieldset>
+      <div class="field" id="speedField">
+        <label for="speed">速度 <output id="speedOut"></output></label>
+        <input id="speed" type="range" min="40" max="120" step="5">
+      </div>
+      <div class="field">
+        <span class="label">練習範圍</span>
+        <div class="range">第 <select id="from" aria-label="起始小節"></select> 到 <select id="to" aria-label="結束小節"></select> 小節
+          <button id="wholeSong" class="text-btn" type="button">整首</button></div>
+      </div>
+      <div class="field checks">
+        <label id="metroField"><input id="metronome" type="checkbox"> 節拍器</label>
+        <label id="accompField"><input id="accompany" type="checkbox"> 另一手由電腦彈</label>
+        <label id="repeatField"><input id="repeats" type="checkbox"> 照反覆記號彈</label>
+      </div>
+    </div>
+
+    <p id="setupNote" class="note" role="status"></p>
+    <div class="go">
+      <button id="startBtn" class="key big" type="button">開始</button>
+      <button id="demoBtn" class="key ghost" type="button">聽示範</button>
+    </div>
+    <div id="history" class="history"></div>
+  </section>
+</main>
+
+<main id="play" class="screen">
+  <div id="sheetBox"><div id="sheetPaper"><div id="sheetCursor"></div><div id="sheet"></div></div></div>
+  <canvas id="stage"></canvas>
+  <div class="hud">
+    <div class="hud-left"><b id="hudTitle"></b><span id="hudBar"></span></div>
+    <div class="hud-mid"><i id="progress"></i></div>
+    <div class="hud-right">
+      <span class="acc"><b id="hudAcc">100</b>%</span>
+      <button id="finishBtn" class="key small" type="button">看成績</button>
+      <button id="pauseBtn" class="key small" type="button">暫停</button>
+    </div>
+  </div>
+  <p id="cue" role="status"></p>
+  <div id="pauseBox" hidden>
+    <h2>暫停中</h2>
+    <button id="resumeBtn" class="key big" type="button">繼續</button>
+    <button id="restartBtn" class="key" type="button">從頭來過</button>
+    <button id="quitBtn" class="key ghost" type="button">回選曲</button>
+  </div>
+</main>
+
+<main id="result" class="screen">
+  <section class="verdict">
+    <p id="resSong"></p>
+    <div id="grade" aria-live="polite"></div>
+    <p class="total"><b id="resTotal"></b> 分</p>
+    <p id="resBadge"></p>
+  </section>
+  <section class="radar" aria-label="六項能力">
+    <svg id="radar" viewBox="0 0 440 380" role="img"></svg>
+    <p id="axisNote" class="caption"></p>
+  </section>
+  <section class="numbers">
+    <dl id="counts"></dl>
+    <ul id="tips"></ul>
+    <div class="go">
+      <button id="againBtn" class="key big" type="button">再來一次</button>
+      <button id="weakBtn" class="key" type="button">練最弱的一段</button>
+      <button id="homeBtn" class="key ghost" type="button">回選曲</button>
+    </div>
+    <p id="c8Hint" class="hint">雙手不用離開琴：按最高音的 Do 再來一次，按最低音的 La 回選曲。</p>
+  </section>
+  <section class="bars-panel">
+    <h2>每小節表現</h2>
+    <div id="bars"></div>
+    <p id="barNote" class="caption"></p>
+    <p id="biasNote" class="note" hidden></p>
+    <div id="resSheet"></div>
+    <button id="saveLog" class="text-btn" type="button">下載這次的彈奏紀錄</button>
+  </section>
+</main>
+
+<dialog id="midiDialog">
+  <h2>連接鋼琴</h2>
+  <p id="midiState"></p>
+  <p id="midiTest" class="monitor">彈任何一個音，這裡會有反應</p>
+  <div id="midiHelp"></div>
+  <div class="go"><button id="midiConnect" class="key" type="button">連接</button><button class="key ghost" type="button" data-close>關閉</button></div>
+</dialog>
+
+<dialog id="settings">
+  <h2>設定</h2>
+  <div class="field"><label for="offset">延遲補償 <output id="offsetOut"></output></label>
+    <input id="offset" type="range" min="-50" max="250" step="5">
+    <small>跟拍時如果明明有準、卻一直顯示「晚」，就把它調高。</small></div>
+  <fieldset class="seg"><legend>音符上的音名</legend>
+    <label><input type="radio" name="labels" value="none"><span>不顯示</span></label>
+    <label><input type="radio" name="labels" value="abc"><span>C D E</span></label>
+    <label><input type="radio" name="labels" value="do"><span>Do Re Mi</span></label>
+  </fieldset>
+  <div class="field"><label for="zoom">五線譜大小 <output id="zoomOut"></output></label>
+    <input id="zoom" type="range" min="60" max="160" step="10"></div>
+  <div class="go"><button class="key" type="button" data-close>完成</button></div>
+</dialog>
+
+<div id="toast" role="alert"></div>
+
+<script src="vendor/opensheetmusicdisplay.min.js" defer></script>
+<script src="core.js" defer></script>
+<script src="songs.js" defer></script>
+<script src="input.js" defer></script>
+<script src="stage.js" defer></script>
+<script src="app.js" defer></script>
+</body>
+</html>

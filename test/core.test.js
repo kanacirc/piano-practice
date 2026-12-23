@@ -1,0 +1,252 @@
+// 執行：node --test D:\test\piano-practice\test\core.test.js
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const zlib = require('node:zlib');
+const C = require('../core.js');
+require('../songs.js');
+const songs = globalThis.PianoSongs;
+
+const load = (i) => C.parseMusicXml(songs[i].xml);
+const free = (piece, perf) => {
+  const f = new C.Follower(piece);
+  for (const p of perf) f.noteOn(p.midi, p.t, p.vel);
+  return C.analyze(piece, f.result());
+};
+const timed = (piece, perf) => {
+  const j = new C.TimedJudge(piece);
+  for (const p of perf) { j.tick(p.t); j.noteOn(p.midi, p.t, p.vel); }
+  j.tick(1e9);
+  return C.analyze(piece, j.result());
+};
+const show = (name, r) => console.log(name.padEnd(26), r.grade.padEnd(4), String(r.total).padEnd(6), JSON.stringify(r.axes), JSON.stringify(r.counts), `停${r.stalls} 退${r.restarts}`);
+const avg = (fn, n = 12) => { let s = 0; for (let i = 1; i <= n; i++) s += fn(i); return s / n; };
+
+const wrap = (body, head = '') => `<?xml version="1.0"?><!DOCTYPE score-partwise PUBLIC "x" "y"><score-partwise><part-list/>${head}<part id="P1">${body}</part></score-partwise>`;
+const N = (step, oct, dur, extra = '') => `<note><pitch><step>${step}</step><octave>${oct}</octave></pitch><duration>${dur}</duration>${extra}</note>`;
+const ATTR = '<attributes><divisions>1</divisions><time><beats>4</beats><beat-type>4</beat-type></time></attributes>';
+
+test('內建曲：小節長度與音符數正確', () => {
+  const want = [[12, 4], [16, 4], [16, 3]];
+  songs.forEach((s, i) => {
+    const sc = load(i);
+    assert.equal(sc.measures.length, want[i][0], sc.title);
+    for (const m of sc.measures) assert.equal(m.len, want[i][1], `${sc.title} 第 ${m.label} 小節`);
+    for (const h of ['R', 'L']) for (const m of sc.measures.keys()) assert.ok(sc.notes.some((n) => n.hand === h && n.m === m));
+  });
+});
+
+test('反覆記號與一二房', () => {
+  const xml = wrap(`<measure number="1">${ATTR}${N('C', 4, 4)}</measure>
+    <measure number="2"><barline location="left"><ending number="1" type="start"/></barline>${N('D', 4, 4)}<barline location="right"><ending number="1" type="stop"/><repeat direction="backward"/></barline></measure>
+    <measure number="3"><barline location="left"><ending number="2" type="start"/></barline>${N('E', 4, 4)}<barline location="right"><ending number="2" type="stop"/></barline></measure>
+    <measure number="4">${N('F', 4, 4)}</measure>`);
+  const s = C.parseMusicXml(xml);
+  assert.deepEqual(s.measures.map((m) => m.label), ['1', '2', '1', '3', '4']);
+  assert.equal(s.hasRepeat, true);
+  assert.equal(C.parseMusicXml(xml, { expandRepeats: false }).measures.length, 4);
+});
+
+test('連續兩段反覆，後段緊接在前段二房之後', () => {
+  const bar = (n, left, right) => `<measure number="${n}">${n === 1 ? ATTR : ''}<barline location="left">${left}</barline>${N('C', 4, 4)}<barline location="right">${right}</barline></measure>`;
+  const end = (k, type) => `<ending number="${k}" type="${type}"/>`;
+  const back = '<repeat direction="backward"/>';
+  const fwd = '<repeat direction="forward"/>';
+  const s = C.parseMusicXml(wrap([
+    bar(1, fwd, ''), bar(2, end(1, 'start'), end(1, 'stop') + back), bar(3, end(2, 'start'), end(2, 'stop')),
+    bar(4, fwd, ''), bar(5, end(1, 'start'), end(1, 'stop') + back), bar(6, end(2, 'start'), end(2, 'stop')), bar(7, '', ''),
+  ].join('')));
+  assert.equal(s.measures.map((m) => m.label).join(''), '121345467');
+});
+
+test('快速音群漏一個音不算中斷，整小節沒彈才算', () => {
+  // 每小節換一個八度，否則「漏掉」跟「退回重彈」的音高會一模一樣，無從分辨
+  const run16 = (oct) => Array.from({ length: 16 }, (_, i) => `<note><pitch><step>${'CDEFGAB'[i % 7]}</step><octave>${oct}</octave></pitch><duration>1</duration></note>`).join('');
+  const attr = '<attributes><divisions>4</divisions><time><beats>4</beats><beat-type>4</beat-type></time></attributes>';
+  const piece = C.buildPiece(C.parseMusicXml(wrap([1, 2, 3, 4].map((n) => `<measure number="${n}">${n === 1 ? attr : ''}${run16(n + 1)}</measure>`).join(''))));
+  const perf = C.simulate(piece, { velSd: 3 });
+  for (const run of [timed, free]) {
+    assert.equal(run(piece, perf.filter((_, i) => i !== 10 && i !== 30)).gaps, 0);
+    assert.equal(run(piece, perf.filter((_, i) => i < 16 || i >= 28)).gaps, 1);
+  }
+});
+
+test('連結線併成一個音，和弦與 backup 時間正確', () => {
+  const s = C.parseMusicXml(wrap(`<measure number="1">${ATTR}${N('C', 4, 4, '<tie type="start"/>')}<backup><duration>4</duration></backup>${N('E', 3, 2)}<note><chord/><pitch><step>G</step><octave>3</octave></pitch><duration>2</duration></note>${N('F', 3, 2)}</measure>
+    <measure number="2">${N('C', 4, 4, '<tie type="stop"/>')}</measure>`));
+  assert.deepEqual(s.notes.map((n) => [n.beat, n.midi, n.dur]), [[0, 52, 2], [0, 55, 2], [0, 60, 8], [2, 53, 2]]);
+});
+
+test('MXL 解壓', async () => {
+  const xml = Buffer.from(songs[0].xml);
+  const data = zlib.deflateRawSync(xml);
+  const name = Buffer.from('score.xml');
+  const local = Buffer.alloc(30); local.writeUInt32LE(0x04034b50, 0); local.writeUInt16LE(8, 8); local.writeUInt16LE(name.length, 26);
+  const cen = Buffer.alloc(46); cen.writeUInt32LE(0x02014b50, 0); cen.writeUInt16LE(8, 10); cen.writeUInt32LE(data.length, 20); cen.writeUInt32LE(xml.length, 24); cen.writeUInt16LE(name.length, 28);
+  const off = 30 + name.length + data.length;
+  const end = Buffer.alloc(22); end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(1, 10); end.writeUInt32LE(46 + name.length, 12); end.writeUInt32LE(off, 16);
+  const zip = Buffer.concat([local, name, data, cen, name, end]);
+  const { score } = await C.loadScore(zip.buffer.slice(zip.byteOffset, zip.byteOffset + zip.length));
+  assert.equal(score.title, '小星星');
+});
+
+test('MIDI：兩軌分左右手、速度與小節', () => {
+  const trk = (b) => { const h = Buffer.alloc(8); h.write('MTrk'); h.writeUInt32BE(b.length, 4); return Buffer.concat([h, Buffer.from(b)]); };
+  const head = Buffer.from([0x4d, 0x54, 0x68, 0x64, 0, 0, 0, 6, 0, 1, 0, 3, 0, 96]);
+  const file = Buffer.concat([head,
+    trk([0, 0xff, 0x51, 3, 0x07, 0xa1, 0x20, 0, 0xff, 0x58, 4, 3, 2, 24, 8, 0, 0xff, 0x2f, 0]),
+    trk([0, 0x90, 72, 80, 96, 72, 0, 0, 74, 80, 0x81, 0x40, 74, 0, 0, 76, 80, 96, 76, 0, 0, 0xff, 0x2f, 0]),
+    trk([0, 0x91, 48, 80, 0x82, 0x20, 0x81, 48, 0, 0, 0xff, 0x2f, 0])]);
+  const s = C.parseMidi(file.buffer.slice(file.byteOffset, file.byteOffset + file.length));
+  assert.equal(s.tempos[0].bpm, 120);
+  assert.deepEqual(s.notes.map((n) => [n.beat, n.midi, n.hand, n.m]), [[0, 48, 'L', 0], [0, 72, 'R', 0], [1, 74, 'R', 0], [3, 76, 'R', 1]]);
+  assert.equal(s.measures.length, 2);
+});
+
+test('完美彈奏兩種模式都是 SSS', () => {
+  songs.forEach((_, i) => {
+    const piece = C.buildPiece(load(i));
+    const perf = C.simulate(piece, { velSd: 3 });
+    for (const [n, r] of [['跟拍', timed(piece, perf)], ['自由', free(piece, perf)]]) {
+      show(`完美 ${n} #${i}`, r);
+      assert.equal(r.grade, 'SSS');
+      assert.equal(r.counts.MISS + r.counts.WRONG, 0);
+      assert.ok(r.fullCombo);
+    }
+  });
+});
+
+test('程度越差分數越低，而且落在合理的等級', () => {
+  // 區間對齊等級分界：高手 SS 以上、熟練 A～SS、普通 B～A、生疏 D～C
+  const levels = [
+    ['高手', { jitter: 0.015, spread: 0.01, velSd: 6 }, 95, 100],
+    ['熟練', { jitter: 0.035, spread: 0.02, miss: 0.01, wrong: 0.01, velSd: 9 }, 80, 98],
+    ['普通', { jitter: 0.06, spread: 0.035, miss: 0.04, wrong: 0.04, velSd: 13 }, 70, 90],
+    ['生疏', { jitter: 0.1, spread: 0.06, miss: 0.12, wrong: 0.1, velSd: 18 }, 50, 70],
+  ];
+  songs.forEach((_, i) => {
+    const piece = C.buildPiece(load(i));
+    for (const [mode, run] of [['跟拍', timed], ['自由', free]]) {
+      let prev = 101;
+      for (const [name, o, lo, hi] of levels) {
+        show(`${name} ${mode} #${i}`, run(piece, C.simulate(piece, { ...o, seed: 3 })));
+        const s = avg((seed) => run(piece, C.simulate(piece, { ...o, seed })).total);
+        assert.ok(s < prev, `${name} 應低於上一級`);
+        assert.ok(s >= lo && s <= hi, `${name} ${mode} #${i} 平均 ${s.toFixed(1)} 不在 ${lo}–${hi}`);
+        prev = s;
+      }
+    }
+  });
+});
+
+test('亂彈與完全沒彈都是 F', () => {
+  const piece = C.buildPiece(load(2));
+  const junk = (seed) => C.simulate(piece, { seed, jitter: 0.1 }).map((p, i) => ({ ...p, midi: 48 + ((i * 7919 + seed * 31) % 36) }));
+  for (const run of [timed, free]) {
+    const r = run(piece, junk(1));
+    show('亂彈', r);
+    assert.equal(r.grade, 'F');
+    assert.equal(run(piece, []).grade, 'F');
+  }
+});
+
+test('自由彈：整首放慢一半不扣節奏與穩定', () => {
+  const piece = C.buildPiece(load(1));
+  const r = free(piece, C.simulate(piece, { pace: 2, jitter: 0.015, velSd: 4 }));
+  show('放慢兩倍', r);
+  assert.ok(r.total >= 95);
+  assert.ok(Math.abs(r.bpm - 56) <= 1);
+});
+
+test('自由彈：退回重彈與停頓能跟上，只影響流暢', () => {
+  songs.forEach((_, i) => {
+    const piece = C.buildPiece(load(i));
+    const r = free(piece, C.simulate(piece, { jitter: 0.01, velSd: 4, restarts: [{ at: 20, by: 6 }, { at: 40, by: 14 }], stalls: [30] }));
+    show(`重彈 #${i}`, r);
+    assert.equal(r.counts.MISS, 0);
+    assert.ok(r.counts.WRONG <= 3, `多判了 ${r.counts.WRONG} 個錯音`);
+    assert.equal(r.restarts, 2);
+    assert.ok(r.stalls >= 1 && r.stalls <= 2, `停頓 ${r.stalls}`);
+    assert.ok(r.axes.flow < 80 && r.axes.pitch > 90);
+    assert.ok(r.total < 90, '重彈過就不該拿 S');
+  });
+});
+
+test('錯音會標在正確的小節', () => {
+  const piece = C.buildPiece(load(2));
+  const perf = C.simulate(piece, { velSd: 3 });
+  const target = piece.events.find((e) => e.m === 6);
+  for (const p of perf) if (Math.abs(p.t - target.t) < 0.01) p.midi += 1;
+  for (const run of [timed, free]) {
+    const r = run(piece, perf);
+    const bad = r.bars.filter((b) => b.miss || b.wrong).map((b) => b.label);
+    assert.deepEqual(bad, ['7']);
+    assert.equal(r.weak.labelFrom, '7');
+  }
+});
+
+test('忽快忽慢扣穩定，不扣音準', () => {
+  const piece = C.buildPiece(load(1));
+  const a = free(piece, C.simulate(piece, { velSd: 3 }));
+  const b = free(piece, C.simulate(piece, { velSd: 3, wobble: 0.35 }));
+  show('忽快忽慢', b);
+  assert.equal(b.axes.pitch, 100);
+  assert.ok(b.axes.steady < a.axes.steady - 25);
+});
+
+test('兩手沒對齊扣齊奏；固定延遲不扣節奏', () => {
+  const piece = C.buildPiece(load(0));
+  const late = C.simulate(piece, { velSd: 3 }).map((p) => ({ ...p, t: p.t + (p.midi < 60 ? 0.09 : 0) })).sort((a, b) => a.t - b.t);
+  for (const run of [timed, free]) {
+    const r = run(piece, late);
+    show('左手慢 90ms', r);
+    assert.equal(r.axes.pitch, 100);
+    assert.ok(r.axes.sync < 60);
+  }
+  const lag = timed(piece, C.simulate(piece, { velSd: 3, latency: 0.07 }));
+  assert.equal(lag.bias, 70);
+  assert.equal(lag.axes.rhythm, 100);
+});
+
+test('只練一隻手時，順便彈另一手不算錯', () => {
+  const score = load(1);
+  const both = C.buildPiece(score);
+  const right = C.buildPiece(score, { hands: 'R' });
+  for (const run of [timed, free]) {
+    const r = run(right, C.simulate(both, { velSd: 3 }));
+    show('單手彈兩手', r);
+    assert.ok(r.counts.WRONG <= 2);
+    assert.equal(r.counts.MISS, 0);
+  }
+});
+
+test('中途停下只評有彈到的部分', () => {
+  const piece = C.buildPiece(load(1));
+  const perf = C.simulate(piece, { velSd: 3 }).filter((p) => p.t < piece.bars[8].t - 0.1);
+  const f = free(piece, perf);
+  assert.equal(f.complete, false);
+  assert.equal(f.reachedBar, '8');
+  assert.equal(f.counts.MISS, 0);
+  const j = new C.TimedJudge(piece);
+  for (const p of perf) { j.tick(p.t); j.noteOn(p.midi, p.t, p.vel); }
+  const r = C.analyze(piece, j.result());
+  assert.equal(r.complete, false);
+  assert.equal(r.counts.MISS, 0);
+});
+
+test('長曲子的即時跟譜夠快', () => {
+  const s = load(2);
+  const big = { ...s, notes: [], measures: [] };
+  const len = 48;
+  for (let k = 0; k < 20; k++) {
+    for (const m of s.measures) big.measures.push({ ...m, beat: m.beat + k * len });
+    for (const n of s.notes) big.notes.push({ ...n, id: big.notes.length, beat: n.beat + k * len, m: n.m + k * 16 });
+  }
+  const piece = C.buildPiece(big);
+  const perf = C.simulate(piece, { jitter: 0.01 });
+  const f = new C.Follower(piece);
+  const t0 = performance.now();
+  for (const p of perf) f.noteOn(p.midi, p.t, p.vel);
+  const per = (performance.now() - t0) / perf.length;
+  console.log(`${piece.events.length} 個 event，每音 ${per.toFixed(3)} ms`);
+  assert.ok(per < 4);
+});
