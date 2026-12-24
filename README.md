@@ -7,6 +7,8 @@
 - **電腦**：用 Chrome 或 Edge 直接開 `index.html`，按右上角「連接鋼琴」。
 - **iPad、iPhone**：Safari 和 Chrome 讀不到 MIDI，要用支援 Web MIDI 的瀏覽器 app（例如 MIDIWeb Browser），並把整個資料夾放到 HTTPS 網址上再開。
 
+跟拍挑戰會先空打節拍器，彈下第一個音才開始走譜。
+
 樂譜可匯入 MusicXML（`.musicxml`、`.xml`、`.mxl`）或 MIDI（`.mid`）。
 
 ## 評分

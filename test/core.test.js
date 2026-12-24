@@ -76,6 +76,20 @@ test('連結線併成一個音，和弦與 backup 時間正確', () => {
   assert.deepEqual(s.notes.map((n) => [n.beat, n.midi, n.dur]), [[0, 52, 2], [0, 55, 2], [0, 60, 8], [2, 53, 2]]);
 });
 
+test('彈下第一個音：靠近拍點就對齊，太遠就以按下為準', () => {
+  const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-9, `${a} ≠ ${b}`);
+  const go = (press, at = 0, step = 0.5) => C.alignStart({ press, grid: 10, step, at });
+  for (const press of [12, 12.1, 11.9]) { near(go(press).start, 12); assert.ok(go(press).snapped); }
+  near(go(12.24).start, 12.24);
+  assert.equal(go(12.24).snapped, false);
+  // 第一個音在第二拍：按在拍點上，0 秒要往前推一拍
+  near(go(12.05, 0.5).start, 11.5);
+  // 第一個音在後半拍（0.25）：要對到拍點之間，不是拍點上
+  near(go(12.27, 0.25).start, 12);
+  // 很快的速度容許範圍要跟著縮小
+  assert.equal(go(12.08, 0, 0.2).snapped, false);
+});
+
 test('BPM 的一拍：複拍子用附點音符', () => {
   const want = { '4/4': 1, '3/4': 1, '2/2': 2, '6/8': 1.5, '9/8': 1.5, '3/8': 0.5, '6/4': 1, '12/16': 0.75 };
   for (const [sig, unit] of Object.entries(want)) assert.equal(C.beatUnit(...sig.split('/').map(Number)), unit, sig);

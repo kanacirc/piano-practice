@@ -571,6 +571,18 @@
 
   // ───────────────────────── 判定 ─────────────────────────
 
+  /**
+   * 節拍器空打時彈下第一個音，決定歌曲的 0 秒落在哪裡（單位都是秒）。
+   * grid＝節拍器某一下的時間、step＝每下間隔、at＝第一個音在譜上的時間。
+   * 離拍點夠近就對齊拍點，節拍器不中斷；太遠就以按下的時間為準。
+   */
+  function alignStart({ press, grid, step, at }) {
+    const first = grid + (at % step);
+    const want = first + Math.round((press - first) / step) * step;
+    const snapped = Math.abs(press - want) <= Math.min(0.18, step * 0.3);
+    return { start: (snapped ? want : press) - at, snapped };
+  }
+
   const WINDOW = { PERFECT: 0.05, GREAT: 0.1, GOOD: 0.18, BAD: 0.3 };
   const judge = (dt, scale = 1) => {
     const a = Math.abs(dt) / scale;
@@ -1117,7 +1129,7 @@
   }
 
   return {
-    beatUnit, parseXml, parseMusicXml, parseMidi, loadScore, buildPiece, secondsMap, playOrder,
+    alignStart, beatUnit, parseXml, parseMusicXml, parseMidi, loadScore, buildPiece, secondsMap, playOrder,
     TimedJudge, Follower, analyze, gradeOf, judge, simulate, AXES, GRADES, WINDOW,
   };
 });

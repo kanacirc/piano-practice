@@ -24,10 +24,13 @@
     get(k, d) { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } },
     set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* 無痕模式存不了，這次照樣能用 */ } },
   };
+  const saved = store.get('pq.prefs', {});
   const prefs = {
-    mode: 'timed', hands: 'both', view: 'fall', tempo: {}, metronome: true, volume: 60, tone: 'beep', accompany: false, repeats: true,
-    offset: 0, labels: 'do', zoom: 130, song: null, ...store.get('pq.prefs', {}),
+    mode: 'timed', hands: 'both', view: 'sheet', tempo: {}, metronome: true, volume: 60, tone: 'beep', accent: true, accompany: false, repeats: true,
+    offset: 0, labels: 'do', zoom: 130, song: null, ...saved,
   };
+  // 第 2 版起預設五線譜；舊設定只切換這一次，之後照使用者選的
+  if (!(saved.v >= 2)) Object.assign(prefs, { v: 2, view: 'sheet' });
   const savePrefs = () => store.set('pq.prefs', prefs);
   const records = store.get('pq.records', {});
 
@@ -174,6 +177,7 @@
     $('wholeSong').hidden = section.from === 0 && section.to === score.measures.length - 1;
     $('bpmField').hidden = !timed;
     $('metroField').hidden = !timed;
+    $('accentField').hidden = !timed;
     $('accompField').hidden = !timed || prefs.hands === 'both';
     $('repeatField').hidden = !score.hasRepeat;
     const { bpm, unit } = scoreBpm();
@@ -240,7 +244,7 @@
     $('play').classList.toggle('sheet', !lanes);
     $('pauseBox').hidden = true;
     $('hudTitle').textContent = current.title;
-    $('finishBtn').hidden = demo;
+    $('finishBtn').hidden = mode === 'timed';
     $('cue').replaceChildren();
     stage.setPiece(piece, { labels: prefs.labels, lanes });
     if (!lanes) {
@@ -251,7 +255,7 @@
     const b = piece.bars[0];
     const beatSec = (b.tEnd - b.t) / ((b.len * b.den) / 4);
     const clicks = [];
-    for (let i = b.num; i > 0; i--) clicks.push({ t: -i * beatSec, level: clickLevel(b, ((b.num - i) * 4) / b.den), count: i });
+    if (demo) for (let i = b.num; i > 0; i--) clicks.push({ t: -i * beatSec, level: clickLevel(b, ((b.num - i) * 4) / b.den), count: i });
     if (prefs.metronome) for (const bar of piece.bars) {
       // 弱起小節的第一下不是重拍
       const skip = bar === b && bar.idx === 0 ? Math.max(0, bar.nominal - bar.len) : 0;
@@ -261,21 +265,65 @@
     game = {
       piece, mode, demo, speed, tempo, unit, bpm: Math.round(written * speed), score, song: current, sheetOn: !lanes && $('play').classList.contains('sheet'),
       t0: performance.now() + b.num * beatSec * 1000 + 700,
+      waiting: mode === 'timed' && !demo ? { bar: b, step: beatSec, grid: performance.now() + 500, n: 0, queue: [] } : null,
       judge: mode === 'timed' ? new C.TimedJudge(piece) : new C.Follower(piece),
       clicks, click: 0, bot: demo ? C.simulate(piece, { velSd: 3 }) : [], botAt: 0, botOff: [],
       ghostAt: 0, head: 0, started: false, lastNote: 0, trail: [], combo: 0, hits: 0, bad: 0,
       log: [], pedal: [], paused: false, grace: -1e9, whole: section.from === 0 && section.to === score.measures.length - 1,
       hands: prefs.hands, from: section.from, to: section.to,
     };
+    if (game.waiting) drawWaiting(game);
     if (mode === 'free') $('cue').replaceChildren(el('span', { textContent: '彈下第一個音就開始' }));
     navigator.wakeLock?.request('screen').then((l) => { wakeLock = l; }, () => {});
     requestAnimationFrame(frame);
   }
 
+  /** 節拍器一下；選「答答答答」時第一拍跟其他拍一樣 */
+  const tick = (perfTime, level) => Sound.click(perfTime, prefs.accent ? level : Math.min(level, 1));
+
   function clickLevel(bar, at) {
     if (at < 0.01) return 2;
     const beats = at / C.beatUnit(bar.num, bar.den);
     return Math.abs(beats - Math.round(beats)) < 0.01 ? 1 : 0;
+  }
+
+  // ── 等第一個音：譜停著，只有節拍器一直打
+  function drawWaiting(g) {
+    const { bar } = g.waiting;
+    const beats = Math.max(1, Math.round((bar.num * 4) / bar.den / C.beatUnit(bar.num, bar.den)));
+    g.waiting.dots = Array.from({ length: beats }, () => el('i'));
+    $('cue').replaceChildren(el('span', { className: 'wait' }, el('div', { className: prefs.accent ? 'beats accent' : 'beats' }, ...g.waiting.dots), '彈下第一個音就開始'));
+  }
+  function tickWaiting(g, now) {
+    const w = g.waiting;
+    const step = w.step * 1000;
+    while (w.grid + w.n * step < now + 120) {
+      const at = w.grid + w.n * step;
+      if (prefs.metronome && at > now - 50) w.queue.push({ at, node: tick(at, clickLevel(w.bar, ((w.n % w.bar.num) * 4) / w.bar.den)) });
+      w.n++;
+    }
+    w.queue = w.queue.filter((q) => q.at > now - 200);
+    const inBar = (((now - w.grid) / step) % w.bar.num) / w.bar.num;
+    const lit = now < w.grid ? -1 : Math.floor(inBar * w.dots.length);
+    if (lit !== w.lit) { w.lit = lit; w.dots.forEach((d, i) => d.classList.toggle('on', i === lit)); }
+  }
+  function begin(g, time) {
+    const w = g.waiting;
+    const at = g.piece.events[0].t;
+    const { start: zero, snapped } = C.alignStart({ press: (time - prefs.offset) / 1000, grid: w.grid / 1000, step: w.step, at });
+    g.t0 = zero * 1000;
+    let after = time + 30; // 這之前的拍點已經響過，不重複打
+    for (const q of w.queue) {
+      if (snapped) after = Math.max(after, q.at + 30);
+      else if (q.at > performance.now()) q.node?.disconnect();
+    }
+    const next = g.clicks.findIndex((c) => g.t0 + c.t * 1000 > after);
+    g.click = next < 0 ? g.clicks.length : next;
+    g.ghostAt = Math.max(0, g.piece.ghost.findIndex((n) => n.t > at - 0.05));
+    g.waiting = null;
+    g.started = true;
+    $('cue').replaceChildren();
+    $('finishBtn').hidden = false;
   }
 
   function stop() {
@@ -295,12 +343,17 @@
     const dt = Math.min(0.05, (now - (g.prev || now)) / 1000);
     g.prev = now;
     let expected = null;
-    if (g.mode === 'timed') {
+    if (g.waiting) {
+      tickWaiting(g, now);
+      [expected] = g.piece.events;
+      g.head = expected.t;
+      if (g.sheetOn) moveCursor(g, expected);
+    } else if (g.mode === 'timed') {
       const t = songTime(g, now);
       g.head = t;
       while (g.click < g.clicks.length && g.clicks[g.click].t < t + 0.15) {
         const c = g.clicks[g.click++];
-        if (c.t > t - 0.05) Sound.click(g.t0 + c.t * 1000, c.level);
+        if (c.t > t - 0.05) tick(g.t0 + c.t * 1000, c.level);
       }
       const count = g.clicks.findLast((c) => c.count && c.t <= t);
       if (t < 0) $('cue').replaceChildren(...(count ? [el('span', { className: 'count', textContent: count.count })] : []));
@@ -417,6 +470,11 @@
     const g = game;
     if (!g || g.paused || (g.demo && e.source !== 'bot')) return;
     if (e.type === 'off') { stage.release(e.midi); return; }
+    if (g.waiting && e.type === 'on') {
+      if (!g.piece.events[0].pitches.has(e.midi)) { stage.press(e.midi, 'bad'); return; }
+      begin(g, e.time);
+    }
+    if (g.waiting) return;
     if (e.type === 'pedal') { g.pedal.push([Math.round(e.time - g.t0), e.value]); return; }
     let r;
     if (g.mode === 'timed') {
@@ -482,7 +540,8 @@
     Sound.unlock();
     $('pauseBox').hidden = true;
     const now = performance.now();
-    if (g.mode === 'timed') {
+    if (g.waiting) Object.assign(g.waiting, { grid: now + 400, n: 0, queue: [] });
+    else if (g.mode === 'timed') {
       // 倒帶一小節再接回去，已經判過的音不重算
       const t = songTime(g, g.pausedAt);
       const bar = g.piece.bars[0];
@@ -775,14 +834,27 @@
     for (const v of volumes) v.value = prefs.volume;
     for (const o of document.querySelectorAll('[data-vol-out]')) o.textContent = prefs.volume ? `音量 ${prefs.volume}` : '靜音';
     $('tone').value = prefs.tone;
+    for (const r of document.querySelectorAll('input[name="accent"]')) r.checked = (r.value === 'on') === prefs.accent;
   }
   function preview() {
     if (performance.now() - previewAt < 140) return;
     previewAt = performance.now();
     Sound.unlock();
-    Sound.click(performance.now(), 2);
+    tick(performance.now(), 2);
+  }
+  /** 照現在的拍號和 BPM 試聽一小節 */
+  let trial = [];
+  function previewBar() {
+    Sound.unlock();
+    for (const n of trial) n?.disconnect();
+    const m = current.score.measures[section.from];
+    const beats = Math.max(2, Math.round((m.num * 4) / m.den / C.beatUnit(m.num, m.den)));
+    const gap = Math.min(600, Math.max(220, 60000 / $('bpm').valueAsNumber));
+    const t = performance.now() + 60;
+    trial = Array.from({ length: beats }, (_, i) => tick(t + i * gap, i ? 1 : 2));
   }
   for (const v of volumes) v.addEventListener('input', () => { prefs.volume = Number(v.value); savePrefs(); drawMetro(); preview(); });
+  for (const r of document.querySelectorAll('input[name="accent"]')) r.addEventListener('change', () => { prefs.accent = r.value === 'on'; savePrefs(); previewBar(); });
   $('tone').addEventListener('change', (e) => { prefs.tone = e.target.value; savePrefs(); drawMetro(); preview(); });
   for (const k of ['metronome', 'accompany']) $(k).addEventListener('change', (e) => { prefs[k] = e.target.checked; savePrefs(); });
   $('repeats').addEventListener('change', (e) => {

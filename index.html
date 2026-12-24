@@ -6,7 +6,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="theme-color" content="#101822">
 <title>琴鍵闖關</title>
-<link rel="stylesheet" href="style.css?v=20261224">
+<link rel="stylesheet" href="style.css?v=20261224c">
 </head>
 <body data-screen="home">
 
@@ -38,7 +38,7 @@
 
     <fieldset class="modes">
       <legend>玩法</legend>
-      <label><input type="radio" name="mode" value="timed"><span><b>跟拍挑戰</b><small>音符照速度落下，跟著節拍器彈</small></span></label>
+      <label><input type="radio" name="mode" value="timed"><span><b>跟拍挑戰</b><small>先聽節拍器，彈下第一個音就開始</small></span></label>
       <label><input type="radio" name="mode" value="free"><span><b>自由彈</b><small>譜會等你，停下來或重彈都跟得上</small></span></label>
     </fieldset>
 
@@ -49,8 +49,8 @@
         <label><input type="radio" name="hands" value="L"><span>左手</span></label>
       </fieldset>
       <fieldset class="seg"><legend>畫面</legend>
-        <label><input type="radio" name="view" value="fall"><span>落下音符</span></label>
         <label><input type="radio" name="view" value="sheet"><span>五線譜</span></label>
+        <label><input type="radio" name="view" value="fall"><span>落下音符</span></label>
       </fieldset>
       <div class="field" id="bpmField">
         <label for="bpm">速度 BPM <output id="bpmNote"></output></label>
@@ -76,6 +76,10 @@
           </select>
         </div>
       </div>
+      <fieldset class="seg" id="accentField"><legend>節拍聲</legend>
+        <label><input type="radio" name="accent" value="on" aria-label="滴答答答，第一拍加重"><span>滴答答答</span></label>
+        <label><input type="radio" name="accent" value="off" aria-label="答答答答，每拍一樣"><span>答答答答</span></label>
+      </fieldset>
       <div class="field checks">
         <label id="accompField"><input id="accompany" type="checkbox"> 另一手由電腦彈</label>
         <label id="repeatField"><input id="repeats" type="checkbox"> 照反覆記號彈</label>
@@ -173,10 +177,10 @@
 <div id="toast" role="alert"></div>
 
 <script src="vendor/opensheetmusicdisplay.min.js" defer></script>
-<script src="core.js?v=20261224" defer></script>
-<script src="songs.js?v=20261224" defer></script>
-<script src="input.js?v=20261224" defer></script>
-<script src="stage.js?v=20261224" defer></script>
-<script src="app.js?v=20261224" defer></script>
+<script src="core.js?v=20261224c" defer></script>
+<script src="songs.js?v=20261224c" defer></script>
+<script src="input.js?v=20261224c" defer></script>
+<script src="stage.js?v=20261224c" defer></script>
+<script src="app.js?v=20261224c" defer></script>
 </body>
 </html>

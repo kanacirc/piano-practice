@@ -118,6 +118,7 @@
         src.connect(hp).connect(g);
         src.start(t);
       } else tone('square', [880, 1175, 1760][level]);
+      return g; // 拿來 disconnect() 就能取消還沒響的那一下
     },
     /** 琴有接就讓琴自己發聲，否則用內建的簡單音色 */
     noteOn(midi, vel, usePiano = true) {
