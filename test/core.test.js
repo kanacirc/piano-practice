@@ -90,6 +90,15 @@ test('彈下第一個音：靠近拍點就對齊，太遠就以按下為準', ()
   assert.equal(go(12.08, 0, 0.2).snapped, false);
 });
 
+test('段落記號切段，中途換拍號', () => {
+  const mark = (t) => `<direction><direction-type><rehearsal>${t}</rehearsal></direction-type></direction>`;
+  const three = '<attributes><time><beats>3</beats><beat-type>4</beat-type></time></attributes>';
+  const s = C.parseMusicXml(wrap(`<measure number="1">${ATTR}${mark('主題')}${N('C', 4, 4)}</measure><measure number="2">${N('C', 4, 4)}</measure><measure number="3">${three}${mark('變奏')}${N('D', 4, 3)}</measure>`));
+  assert.deepEqual(C.sectionsOf(s), [{ name: '主題', from: 0, to: 1 }, { name: '變奏', from: 2, to: 2 }]);
+  assert.deepEqual(s.measures.map((m) => m.len), [4, 4, 3]);
+  assert.deepEqual(C.sectionsOf(load(0)), []);
+});
+
 test('BPM 的一拍：複拍子用附點音符', () => {
   const want = { '4/4': 1, '3/4': 1, '2/2': 2, '6/8': 1.5, '9/8': 1.5, '3/8': 0.5, '6/4': 1, '12/16': 0.75 };
   for (const [sig, unit] of Object.entries(want)) assert.equal(C.beatUnit(...sig.split('/').map(Number)), unit, sig);

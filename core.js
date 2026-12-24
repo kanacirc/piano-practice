@@ -207,6 +207,7 @@
               const unit = (BEAT_UNIT[txt(metro, 'beat-unit')] ?? 1) * (kid(metro, 'beat-unit-dot') ? 1.5 : 1);
               if (bpm) m.tempos.push({ off: pos, bpm: bpm * unit });
             }
+            m.mark ||= txt(dt, 'rehearsal');
             const dyn = kid(dt, 'dynamics')?.children[0]?.name;
             if (DYN[dyn]) m.dyns.push({ off: pos, level: DYN[dyn] });
           }
@@ -331,7 +332,7 @@
     let beat = 0;
     order.forEach((w, idx) => {
       const m = written[w];
-      measures.push({ beat, len: m.len, nominal: m.nominal, written: w, label: m.number, num: m.num, den: m.den });
+      measures.push({ beat, len: m.len, nominal: m.nominal, written: w, label: m.number, num: m.num, den: m.den, mark: m.mark || '' });
       for (const n of m.notes) raw.push({ ...n, beat: beat + n.off, m: idx, written: w });
       for (const t of m.tempos) tempos.push({ beat: beat + t.off, bpm: t.bpm });
       for (const d of m.dyns) dyns.push({ beat: beat + d.off, level: d.level });
@@ -498,6 +499,17 @@
     s.dyns.sort((a, b) => a.beat - b.beat);
     s.notes.forEach((n, i) => { n.id = i; });
     return s;
+  }
+
+  /** 用譜上的段落記號（rehearsal mark）切段；不到兩段就回傳空陣列 */
+  function sectionsOf(score) {
+    const out = [];
+    score.measures.forEach((m, i) => {
+      if (!m.mark) return;
+      if (out.length) out[out.length - 1].to = i - 1;
+      out.push({ name: m.mark, from: i, to: score.measures.length - 1 });
+    });
+    return out.length > 1 ? out : [];
   }
 
   async function loadScore(buffer, options) {
@@ -1129,7 +1141,7 @@
   }
 
   return {
-    alignStart, beatUnit, parseXml, parseMusicXml, parseMidi, loadScore, buildPiece, secondsMap, playOrder,
+    alignStart, sectionsOf, beatUnit, parseXml, parseMusicXml, parseMidi, loadScore, buildPiece, secondsMap, playOrder,
     TimedJudge, Follower, analyze, gradeOf, judge, simulate, AXES, GRADES, WINDOW,
   };
 });

@@ -174,6 +174,14 @@
     const timed = prefs.mode === 'timed';
     $('from').value = section.from;
     $('to').value = section.to;
+    const parts = C.sectionsOf(score);
+    const last = score.measures.length - 1;
+    $('partsField').hidden = !parts.length;
+    $('parts').replaceChildren(...(parts.length ? [{ name: '整首', from: 0, to: last }, ...parts] : []).map((p) => {
+      const b = el('button', { type: 'button', textContent: p.name, onclick: () => { Object.assign(section, { from: p.from, to: p.to }); refreshSetup(); } });
+      b.setAttribute('aria-pressed', p.from === section.from && p.to === section.to);
+      return b;
+    }));
     $('wholeSong').hidden = section.from === 0 && section.to === score.measures.length - 1;
     $('bpmField').hidden = !timed;
     $('metroField').hidden = !timed;
@@ -239,6 +247,7 @@
       piece = C.buildPiece(score, { hands: prefs.hands, from: section.from, to: section.to, speed });
     } catch (e) { toast(e.message); return; }
     if (game) stop();
+    $('toast').classList.remove('show');
     const lanes = !(prefs.view === 'sheet' && current.xml);
     show('play');
     $('play').classList.toggle('sheet', !lanes);
@@ -589,7 +598,7 @@
 
     const hands = { both: '', R: '右手', L: '左手' }[g.hands];
     const bars = g.piece.bars;
-    $('resSong').replaceChildren(...[g.song.title, hands, g.whole ? '' : `第 ${bars[0].label}–${bars.at(-1).label} 小節`,
+    $('resSong').replaceChildren(...[g.song.title, hands, g.whole ? '' : C.sectionsOf(g.score).find((p) => p.from === g.from && p.to === g.to)?.name || `第 ${bars[0].label}–${bars.at(-1).label} 小節`,
       g.mode === 'timed' ? `BPM ${g.bpm}` : `自由彈，平均 BPM ${Math.round(r.bpm / g.unit)}`].filter(Boolean).map((t) => el('span', { textContent: t })));
     const grade = $('grade');
     grade.textContent = r.grade;
