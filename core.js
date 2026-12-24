@@ -154,6 +154,9 @@
   /** 拍號不合理就回傳 null，由呼叫端沿用前一個 */
   const timeSig = (n, d) => (n >= 1 && n <= 64 && [1, 2, 4, 8, 16, 32, 64].includes(d) ? { num: n, den: d } : null);
 
+  /** 一拍等於幾個四分音符：4/4 是 1、2/2 是 2、6/8 這類複拍子以附點四分音符為一拍（1.5） */
+  const beatUnit = (n, d) => (d >= 8 && n > 3 && n % 3 === 0 ? 12 / d : 4 / d);
+
   const STEP = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
   const DYN = { pppp: 1, ppp: 1, pp: 2, p: 3, mp: 4, mf: 5, f: 6, ff: 7, fff: 8, ffff: 8 };
   const BEAT_UNIT = { whole: 4, half: 2, quarter: 1, eighth: 0.5, '16th': 0.25 };
@@ -1114,7 +1117,7 @@
   }
 
   return {
-    parseXml, parseMusicXml, parseMidi, loadScore, buildPiece, secondsMap, playOrder,
+    beatUnit, parseXml, parseMusicXml, parseMidi, loadScore, buildPiece, secondsMap, playOrder,
     TimedJudge, Follower, analyze, gradeOf, judge, simulate, AXES, GRADES, WINDOW,
   };
 });

@@ -133,6 +133,19 @@ input[type='range'] { width: 100%; accent-color: var(--cyan); height: 30px; marg
 input[type='checkbox'] { width: 20px; height: 20px; accent-color: var(--cyan); vertical-align: -4px; margin: 0 7px 0 0; }
 select { background: var(--panel-2); border: 1px solid var(--border-hi); border-radius: 6px; padding: 6px 8px; min-height: 42px; font-family: var(--mono); font-size: 15px; }
 select:hover { border-color: var(--cyan-dim); }
+.stepper { display: flex; align-items: center; }
+.stepper button:not(.text-btn) { width: 48px; height: 48px; border: 1px solid var(--border-hi); background: var(--panel-2); color: var(--cyan); font: 700 22px/1 var(--mono); touch-action: manipulation; user-select: none; -webkit-user-select: none; }
+.stepper button:not(.text-btn):hover { background: var(--panel-3); }
+.stepper button:first-child { border-radius: 6px 0 0 6px; }
+.stepper input + button { border-radius: 0 6px 6px 0; }
+.stepper input { width: 92px; height: 48px; border: 1px solid var(--border-hi); border-inline: 0; border-radius: 0; background: var(--side); color: var(--text); text-align: center; font: 800 24px/1 var(--mono); appearance: textfield; -moz-appearance: textfield; }
+.stepper input::-webkit-inner-spin-button { appearance: none; -webkit-appearance: none; margin: 0; }
+.stepper input:focus { outline: none; box-shadow: var(--glow-cyan); position: relative; }
+.stepper .text-btn { margin-left: 14px; white-space: nowrap; }
+.metro { display: flex; align-items: center; gap: 16px; min-height: 48px; }
+.metro label { white-space: nowrap; color: var(--text-2); }
+.metro input[type='range'] { flex: 1; min-width: 80px; }
+#pauseVol { width: min(300px, 80vw); margin-top: 14px; }
 .range { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; color: var(--text-2); }
 .checks { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px 26px; }
 .checks label { font-size: 16px; font-weight: 400; letter-spacing: 0; color: var(--text-2); margin: 0; padding: 6px 0; }

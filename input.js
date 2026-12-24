@@ -77,18 +77,47 @@
     },
     /** perfTime 是 performance.now() 的時間軸 */
     at(perfTime) { return Math.max(this.ctx.currentTime, this.ctx.currentTime + (perfTime - performance.now()) / 1000); },
-    click(perfTime, strong) {
-      if (!this.ctx) return;
+    metro: { volume: 60, tone: 'beep' },
+    /** 節拍器一下；level：2＝小節第一拍、1＝一般拍、0＝拍子中間的細分 */
+    click(perfTime, level) {
+      const { ctx, metro } = this;
+      const peak = (metro.volume / 100) ** 2 * [0.3, 0.6, 1][level];
+      if (!ctx || peak < 0.0005) return;
       const t = this.at(perfTime);
-      const o = this.ctx.createOscillator();
-      const g = this.ctx.createGain();
-      o.type = 'square';
-      o.frequency.value = strong ? 1760 : 1175;
-      g.gain.setValueAtTime(strong ? 0.16 : 0.09, t);
-      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.05);
-      o.connect(g).connect(this.ctx.destination);
-      o.start(t);
-      o.stop(t + 0.06);
+      const length = metro.tone === 'wood' ? 0.09 : 0.05;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(peak, t);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + length);
+      g.connect(ctx.destination);
+      const tone = (type, hz, to = g) => {
+        const o = ctx.createOscillator();
+        o.type = type;
+        o.frequency.value = hz;
+        o.connect(to);
+        o.start(t);
+        o.stop(t + length + 0.01);
+      };
+      if (metro.tone === 'wood') {
+        const hz = [620, 830, 1240][level];
+        const over = ctx.createGain();
+        over.gain.value = 0.35;
+        over.connect(g);
+        tone('sine', hz);
+        tone('triangle', hz * 2.7, over);
+      } else if (metro.tone === 'shaker') {
+        if (!this.noise) {
+          this.noise = ctx.createBuffer(1, Math.ceil(ctx.sampleRate * 0.1), ctx.sampleRate);
+          const d = this.noise.getChannelData(0);
+          for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+        }
+        const src = ctx.createBufferSource();
+        const hp = ctx.createBiquadFilter();
+        src.buffer = this.noise;
+        hp.type = 'highpass';
+        hp.frequency.value = [7000, 5500, 3000][level];
+        src.connect(hp).connect(g);
+        src.start(t);
+      } else tone('square', [880, 1175, 1760][level]);
     },
     /** 琴有接就讓琴自己發聲，否則用內建的簡單音色 */
     noteOn(midi, vel, usePiano = true) {

@@ -34,3 +34,5 @@ SSS 98、SS 95、S 90、A 80、B 70、C 60、D 50，以下為 F。總分不會�
 - `vendor/` OpenSheetMusicDisplay（BSD-3-Clause）、JetBrains Mono 字型（OFL-1.1）
 
 測試：`node --test test/core.test.js`
+
+改版後把 `index.html` 裡的 `?v=` 換成新的日期，避免瀏覽器拿到新舊混雜的檔案。

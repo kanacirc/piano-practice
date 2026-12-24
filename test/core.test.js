@@ -76,6 +76,11 @@ test('連結線併成一個音，和弦與 backup 時間正確', () => {
   assert.deepEqual(s.notes.map((n) => [n.beat, n.midi, n.dur]), [[0, 52, 2], [0, 55, 2], [0, 60, 8], [2, 53, 2]]);
 });
 
+test('BPM 的一拍：複拍子用附點音符', () => {
+  const want = { '4/4': 1, '3/4': 1, '2/2': 2, '6/8': 1.5, '9/8': 1.5, '3/8': 0.5, '6/4': 1, '12/16': 0.75 };
+  for (const [sig, unit] of Object.entries(want)) assert.equal(C.beatUnit(...sig.split('/').map(Number)), unit, sig);
+});
+
 test('壞檔會很快報錯，不會卡住', () => {
   const quick = (fn, re) => { const t = performance.now(); assert.throws(fn, re); assert.ok(performance.now() - t < 500); };
   quick(() => C.parseMusicXml('<!--'.repeat(200000)), /不完整/);

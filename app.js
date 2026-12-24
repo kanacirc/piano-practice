@@ -25,7 +25,7 @@
     set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* 無痕模式存不了，這次照樣能用 */ } },
   };
   const prefs = {
-    mode: 'timed', hands: 'both', view: 'fall', speed: 80, metronome: true, accompany: false, repeats: true,
+    mode: 'timed', hands: 'both', view: 'fall', tempo: {}, metronome: true, volume: 60, tone: 'beep', accompany: false, repeats: true,
     offset: 0, labels: 'do', zoom: 130, song: null, ...store.get('pq.prefs', {}),
   };
   const savePrefs = () => store.set('pq.prefs', prefs);
@@ -140,9 +140,30 @@
     $('from').replaceChildren(...options());
     $('to').replaceChildren(...options());
     for (const k of ['metronome', 'accompany', 'repeats']) $(k).checked = prefs[k];
-    $('speed').value = prefs.speed;
     refreshSetup();
     drawHistory();
+  }
+
+  // ── 速度：存的是相對原譜的倍率，畫面上一律用 BPM。中途變速的曲子會等比例跟著變
+  const UNIT = { 2: '二分音符', 1.5: '附點四分音符', 0.75: '附點八分音符', 0.5: '八分音符' };
+  const BPM_MIN = 20;
+  const BPM_MAX = 300;
+  function scoreBpm() {
+    const { score } = current;
+    const m = score.measures[section.from];
+    const at = score.tempos.findLast((t) => t.beat <= m.beat + 0.01) || score.tempos[0];
+    const unit = C.beatUnit(m.num, m.den);
+    return { bpm: at.bpm / unit, unit };
+  }
+  const ratio = () => prefs.tempo[current.id] || 1;
+  function setBpm(value) {
+    const { bpm } = scoreBpm();
+    if (Number.isFinite(value) && value > 0) {
+      const v = Math.min(BPM_MAX, Math.max(BPM_MIN, Math.round(value)));
+      prefs.tempo[current.id] = v === Math.round(bpm) ? 1 : v / bpm;
+      savePrefs();
+    }
+    refreshSetup();
   }
 
   function refreshSetup() {
@@ -151,14 +172,16 @@
     $('from').value = section.from;
     $('to').value = section.to;
     $('wholeSong').hidden = section.from === 0 && section.to === score.measures.length - 1;
-    $('speedField').hidden = !timed;
+    $('bpmField').hidden = !timed;
     $('metroField').hidden = !timed;
     $('accompField').hidden = !timed || prefs.hands === 'both';
     $('repeatField').hidden = !score.hasRepeat;
-    const at = score.tempos.findLast((t) => t.beat <= score.measures[section.from].beat + 0.01) || score.tempos[0];
-    $('speedOut').textContent = `${prefs.speed}%（每分鐘 ${Math.round((at.bpm * prefs.speed) / 100)} 拍）`;
+    const { bpm, unit } = scoreBpm();
+    $('bpm').value = Math.round(bpm * ratio());
+    $('bpmNote').textContent = `原譜 ${Math.round(bpm)}${unit === 1 ? '' : `，以${UNIT[unit] || '譜上的一拍'}為一拍`}`;
+    $('bpmReset').hidden = Math.round(bpm * ratio()) === Math.round(bpm);
     const notes = [];
-    if (score.tempoGuessed && timed) notes.push('這份譜沒有標速度，先當成每分鐘 96 拍。');
+    if (score.tempoGuessed && timed) notes.push('這份譜沒有標速度，先當成 BPM 96，可以自己改。');
     if (current.midi && prefs.view === 'sheet') notes.push('MIDI 檔裡沒有五線譜，會改用落下音符。');
     $('setupNote').textContent = notes.join('');
   }
@@ -183,7 +206,7 @@
     s.append(svg('polyline', { points: line, fill: 'none', stroke: '#38d0ff', 'stroke-width': 2, 'stroke-linejoin': 'round' }));
     rows.forEach((r, i) => {
       const g = svg('g');
-      g.append(svg('title', {}, `${new Date(r.at).toLocaleString('zh-TW', { dateStyle: 'short', timeStyle: 'short' })}　${r.grade} ${r.total} 分${r.mode === 'timed' ? `・速度 ${r.speed}%` : '・自由彈'}`));
+      g.append(svg('title', {}, `${new Date(r.at).toLocaleString('zh-TW', { dateStyle: 'short', timeStyle: 'short' })}　${r.grade} ${r.total} 分${r.mode === 'timed' ? (r.bpm ? `・BPM ${r.bpm}` : `・速度 ${r.speed}%`) : '・自由彈'}`));
       g.append(svg('circle', { cx: x(i), cy: y(r.total), r: 13, fill: 'transparent' }));
       g.append(svg('circle', { cx: x(i), cy: y(r.total), r: 4.5, fill: '#38d0ff', stroke: '#101822', 'stroke-width': 2 }));
       s.append(g);
@@ -201,11 +224,12 @@
 
   stage.onkey = (type, midi, time) => emit({ type, midi, vel: 72, time, source: 'touch' });
 
-  async function start({ demo = false } = {}) {
+  async function start({ demo = false, tempo = ratio() } = {}) {
     Sound.unlock();
     const { score } = current;
     const mode = demo ? 'timed' : prefs.mode;
-    const speed = mode === 'timed' ? prefs.speed / 100 : 1;
+    const speed = mode === 'timed' ? tempo : 1;
+    const { bpm: written, unit } = scoreBpm();
     let piece;
     try {
       piece = C.buildPiece(score, { hands: prefs.hands, from: section.from, to: section.to, speed });
@@ -227,13 +251,15 @@
     const b = piece.bars[0];
     const beatSec = (b.tEnd - b.t) / ((b.len * b.den) / 4);
     const clicks = [];
-    for (let i = b.num; i > 0; i--) clicks.push({ t: -i * beatSec, strong: i === b.num, count: i });
-    if (prefs.metronome || demo) for (const bar of piece.bars) {
+    for (let i = b.num; i > 0; i--) clicks.push({ t: -i * beatSec, level: clickLevel(b, ((b.num - i) * 4) / b.den), count: i });
+    if (prefs.metronome) for (const bar of piece.bars) {
+      // 弱起小節的第一下不是重拍
+      const skip = bar === b && bar.idx === 0 ? Math.max(0, bar.nominal - bar.len) : 0;
       const n = Math.round((bar.len * bar.den) / 4);
-      for (let i = 0; i < n; i++) clicks.push({ t: bar.t + ((bar.tEnd - bar.t) * i) / n, strong: i === 0 });
+      for (let i = 0; i < n; i++) clicks.push({ t: bar.t + ((bar.tEnd - bar.t) * i) / n, level: clickLevel(bar, skip + (i * 4) / bar.den) });
     }
     game = {
-      piece, mode, demo, speed, score, song: current, sheetOn: !lanes && $('play').classList.contains('sheet'),
+      piece, mode, demo, speed, tempo, unit, bpm: Math.round(written * speed), score, song: current, sheetOn: !lanes && $('play').classList.contains('sheet'),
       t0: performance.now() + b.num * beatSec * 1000 + 700,
       judge: mode === 'timed' ? new C.TimedJudge(piece) : new C.Follower(piece),
       clicks, click: 0, bot: demo ? C.simulate(piece, { velSd: 3 }) : [], botAt: 0, botOff: [],
@@ -244,6 +270,12 @@
     if (mode === 'free') $('cue').replaceChildren(el('span', { textContent: '彈下第一個音就開始' }));
     navigator.wakeLock?.request('screen').then((l) => { wakeLock = l; }, () => {});
     requestAnimationFrame(frame);
+  }
+
+  function clickLevel(bar, at) {
+    if (at < 0.01) return 2;
+    const beats = at / C.beatUnit(bar.num, bar.den);
+    return Math.abs(beats - Math.round(beats)) < 0.01 ? 1 : 0;
   }
 
   function stop() {
@@ -268,7 +300,7 @@
       g.head = t;
       while (g.click < g.clicks.length && g.clicks[g.click].t < t + 0.15) {
         const c = g.clicks[g.click++];
-        if (c.t > t - 0.05) Sound.click(g.t0 + c.t * 1000, c.strong);
+        if (c.t > t - 0.05) Sound.click(g.t0 + c.t * 1000, c.level);
       }
       const count = g.clicks.findLast((c) => c.count && c.t <= t);
       if (t < 0) $('cue').replaceChildren(...(count ? [el('span', { className: 'count', textContent: count.count })] : []));
@@ -485,7 +517,7 @@
   function showResult(g, r) {
     const prev = best(g.song);
     const row = {
-      at: Date.now(), total: r.total, grade: r.grade, axes: r.axes, mode: g.mode, speed: Math.round(g.speed * 100), hands: g.hands,
+      at: Date.now(), total: r.total, grade: r.grade, axes: r.axes, mode: g.mode, speed: Math.round(g.speed * 100), bpm: g.mode === 'timed' ? g.bpm : null, hands: g.hands,
       from: g.from, to: g.to, whole: g.whole && r.complete,
     };
     if (!g.demo) {
@@ -499,7 +531,7 @@
     const hands = { both: '', R: '右手', L: '左手' }[g.hands];
     const bars = g.piece.bars;
     $('resSong').replaceChildren(...[g.song.title, hands, g.whole ? '' : `第 ${bars[0].label}–${bars.at(-1).label} 小節`,
-      g.mode === 'timed' ? `速度 ${Math.round(g.speed * 100)}%` : `自由彈，平均每分鐘 ${r.bpm} 拍`].filter(Boolean).map((t) => el('span', { textContent: t })));
+      g.mode === 'timed' ? `BPM ${g.bpm}` : `自由彈，平均 BPM ${Math.round(r.bpm / g.unit)}`].filter(Boolean).map((t) => el('span', { textContent: t })));
     const grade = $('grade');
     grade.textContent = r.grade;
     grade.dataset.g = r.grade;
@@ -661,7 +693,7 @@
   function saveLog() {
     const { g, r } = lastReport;
     const data = {
-      song: g.song.title, mode: g.mode, speed: g.speed, hands: g.hands, from: g.from, to: g.to, offset: prefs.offset,
+      song: g.song.title, mode: g.mode, speed: g.speed, bpm: g.bpm, hands: g.hands, from: g.from, to: g.to, offset: prefs.offset,
       notes: g.log, pedal: g.pedal, total: r.total, grade: r.grade, axes: r.axes, counts: r.counts, bias: r.bias,
     };
     const url = URL.createObjectURL(new Blob([JSON.stringify(data)], { type: 'application/json' }));
@@ -707,7 +739,7 @@
       pulse = setTimeout(() => $('midiChip').classList.remove('pulse'), 160);
       $('midiTest').textContent = `收到 ${DO[e.midi % 12]}（${ABC[e.midi % 12]}${Math.floor(e.midi / 12) - 1}），力度 ${e.vel}`;
       if ($('midiDialog').open) return;
-      if (screen() === 'result' && e.midi === 108) { start(); return; }
+      if (screen() === 'result' && e.midi === 108) { start({ tempo: lastReport.g.tempo }); return; }
       if (screen() === 'result' && e.midi === 21) { goHome(); return; }
     }
     if (screen() === 'play') onPlayNote(e);
@@ -717,7 +749,41 @@
   for (const name of ['mode', 'hands', 'view']) {
     for (const r of document.querySelectorAll(`input[name="${name}"]`)) r.addEventListener('change', () => { prefs[name] = r.value; savePrefs(); refreshSetup(); });
   }
-  $('speed').addEventListener('input', (e) => { prefs.speed = Number(e.target.value); savePrefs(); refreshSetup(); });
+  $('bpm').addEventListener('change', (e) => setBpm(e.target.valueAsNumber));
+  $('bpm').addEventListener('focus', (e) => e.target.select());
+  $('bpm').addEventListener('keydown', (e) => { if (e.key === 'Enter') e.target.blur(); });
+  $('bpmReset').addEventListener('click', () => setBpm(scoreBpm().bpm));
+  for (const [id, step] of [['bpmDown', -1], ['bpmUp', 1]]) {
+    // 按一下動 1，按住連續動
+    const nudge = () => setBpm($('bpm').valueAsNumber + step);
+    let timer;
+    const release = () => clearTimeout(timer);
+    $(id).addEventListener('click', (e) => { if (e.detail === 0) nudge(); }); // 鍵盤操作
+    $(id).addEventListener('pointerdown', () => {
+      nudge();
+      const again = () => { nudge(); timer = setTimeout(again, 55); };
+      timer = setTimeout(again, 420);
+    });
+    for (const t of ['pointerup', 'pointerleave', 'pointercancel']) $(id).addEventListener(t, release);
+    $(id).addEventListener('contextmenu', (e) => e.preventDefault());
+  }
+
+  const volumes = document.querySelectorAll('[data-vol]');
+  let previewAt = 0;
+  function drawMetro() {
+    Object.assign(Sound.metro, { volume: prefs.volume, tone: prefs.tone });
+    for (const v of volumes) v.value = prefs.volume;
+    for (const o of document.querySelectorAll('[data-vol-out]')) o.textContent = prefs.volume ? `音量 ${prefs.volume}` : '靜音';
+    $('tone').value = prefs.tone;
+  }
+  function preview() {
+    if (performance.now() - previewAt < 140) return;
+    previewAt = performance.now();
+    Sound.unlock();
+    Sound.click(performance.now(), 2);
+  }
+  for (const v of volumes) v.addEventListener('input', () => { prefs.volume = Number(v.value); savePrefs(); drawMetro(); preview(); });
+  $('tone').addEventListener('change', (e) => { prefs.tone = e.target.value; savePrefs(); drawMetro(); preview(); });
   for (const k of ['metronome', 'accompany']) $(k).addEventListener('change', (e) => { prefs[k] = e.target.checked; savePrefs(); });
   $('repeats').addEventListener('change', (e) => {
     prefs.repeats = e.target.checked;
@@ -743,18 +809,18 @@
 
   $('pauseBtn').addEventListener('click', pause);
   $('resumeBtn').addEventListener('click', resume);
-  $('restartBtn').addEventListener('click', () => start({ demo: game?.demo }));
+  $('restartBtn').addEventListener('click', () => start({ demo: game?.demo, tempo: game?.tempo }));
   $('quitBtn').addEventListener('click', goHome);
   $('finishBtn').addEventListener('click', finish);
-  $('againBtn').addEventListener('click', () => start({ demo: lastReport?.g.demo }));
+  $('againBtn').addEventListener('click', () => start({ demo: lastReport?.g.demo, tempo: lastReport?.g.tempo }));
   $('homeBtn').addEventListener('click', goHome);
   $('saveLog').addEventListener('click', saveLog);
   $('weakBtn').addEventListener('click', () => {
     const { weak } = lastReport.r;
     section.from = weak.from;
     section.to = weak.to;
-    if (prefs.mode === 'timed') { prefs.speed = Math.max(40, prefs.speed - 20); $('speed').value = prefs.speed; savePrefs(); }
-    start();
+    // 只有這次放慢到八成，不動選曲頁設定的 BPM
+    start({ tempo: Math.max(0.4, lastReport.g.tempo * 0.8) });
   });
   document.addEventListener('keydown', (e) => {
     if (screen() !== 'play' || (e.code !== 'Escape' && e.code !== 'Space')) return;
@@ -797,8 +863,9 @@
     resizeTimer = setTimeout(() => { if (game?.sheetOn) { sheet.render(); game.cursorEv = null; game.system = null; } }, 200);
   });
 
-  globalThis.PQ = { start, get game() { return game; }, get report() { return lastReport?.r; }, prefs, section, records, importFiles };
+  globalThis.PQ = { start, setBpm, get game() { return game; }, get report() { return lastReport?.r; }, prefs, section, records, importFiles };
   drawMidi();
+  drawMetro();
   loadLibrary();
   Midi.autoConnect();
 })();

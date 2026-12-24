@@ -6,7 +6,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="theme-color" content="#101822">
 <title>琴鍵闖關</title>
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css?v=20261224">
 </head>
 <body data-screen="home">
 
@@ -52,17 +52,31 @@
         <label><input type="radio" name="view" value="fall"><span>落下音符</span></label>
         <label><input type="radio" name="view" value="sheet"><span>五線譜</span></label>
       </fieldset>
-      <div class="field" id="speedField">
-        <label for="speed">速度 <output id="speedOut"></output></label>
-        <input id="speed" type="range" min="40" max="120" step="5">
+      <div class="field" id="bpmField">
+        <label for="bpm">速度 BPM <output id="bpmNote"></output></label>
+        <div class="stepper">
+          <button id="bpmDown" type="button" aria-label="慢 1 拍">−</button>
+          <input id="bpm" type="number" inputmode="numeric" min="20" max="300" step="1">
+          <button id="bpmUp" type="button" aria-label="快 1 拍">+</button>
+          <button id="bpmReset" class="text-btn" type="button">回原譜速度</button>
+        </div>
       </div>
       <div class="field">
         <span class="label">練習範圍</span>
         <div class="range">第 <select id="from" aria-label="起始小節"></select> 到 <select id="to" aria-label="結束小節"></select> 小節
           <button id="wholeSong" class="text-btn" type="button">整首</button></div>
       </div>
+      <div class="field" id="metroField">
+        <span class="label">節拍器 <output data-vol-out></output></span>
+        <div class="metro">
+          <label><input id="metronome" type="checkbox"> 開</label>
+          <input data-vol type="range" min="0" max="100" step="5" aria-label="節拍器音量">
+          <select id="tone" aria-label="節拍器音色">
+            <option value="beep">電子音</option><option value="wood">木魚</option><option value="shaker">沙鈴</option>
+          </select>
+        </div>
+      </div>
       <div class="field checks">
-        <label id="metroField"><input id="metronome" type="checkbox"> 節拍器</label>
         <label id="accompField"><input id="accompany" type="checkbox"> 另一手由電腦彈</label>
         <label id="repeatField"><input id="repeats" type="checkbox"> 照反覆記號彈</label>
       </div>
@@ -95,6 +109,10 @@
     <button id="resumeBtn" class="key big" type="button">繼續</button>
     <button id="restartBtn" class="key" type="button">從頭來過</button>
     <button id="quitBtn" class="key ghost" type="button">回選曲</button>
+    <div class="field" id="pauseVol">
+      <span class="label">節拍器音量 <output data-vol-out></output></span>
+      <input data-vol type="range" min="0" max="100" step="5" aria-label="節拍器音量">
+    </div>
   </div>
 </main>
 
@@ -155,10 +173,10 @@
 <div id="toast" role="alert"></div>
 
 <script src="vendor/opensheetmusicdisplay.min.js" defer></script>
-<script src="core.js" defer></script>
-<script src="songs.js" defer></script>
-<script src="input.js" defer></script>
-<script src="stage.js" defer></script>
-<script src="app.js" defer></script>
+<script src="core.js?v=20261224" defer></script>
+<script src="songs.js?v=20261224" defer></script>
+<script src="input.js?v=20261224" defer></script>
+<script src="stage.js?v=20261224" defer></script>
+<script src="app.js?v=20261224" defer></script>
 </body>
 </html>
