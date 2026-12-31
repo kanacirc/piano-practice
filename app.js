@@ -470,21 +470,38 @@
     }
   }
 
-  /** 正在彈的那行放在畫面第二行，上一行留著看得到；一次只捲一行。退回去時，那行還看得到就不捲。 */
+  const lineTop = (oy, line) => { const y = oy + line.top - LINE_ABOVE; return y < 60 ? 0 : y; };
+  const glide = (y) => $('sheetBox').scrollTo({ top: y, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+
+  /** 正在彈的那行放在畫面第二行（點譜換過位置就是點的那個高度，g.row），上一行留著看得到；一次只捲一行。退回去時，那行還看得到就不捲。 */
   function scrollToLine(g, at, oy) {
     const box = $('sheetBox');
     const tops = sheet.lines.map((l) => l.top);
     const i = tops.indexOf(at.top);
     g.firstLine = Math.min(g.firstLine ?? i, i);
-    const line = Math.max(g.firstLine, i - 1);
-    const goal = (k) => { const y = oy + tops[k] - LINE_ABOVE; return y < 60 ? 0 : y; };
-    const back = g.scrollLine !== undefined && i < g.scrollLine + 1;
-    if (back && i >= g.scrollLine) return;
+    const row = g.row ?? 1;
+    const line = Math.max(g.firstLine, i - row);
+    const goal = (k) => lineTop(oy, sheet.lines[k]);
+    if (i >= g.scrollLine && i < g.scrollLine + row) return;
     g.scrollLine = line;
     // 譜太大、兩行放不下時，至少讓正在彈的那行完整
-    const y = Math.max(goal(line), Math.min(goal(i), oy + at.bottom + LINE_BELOW - box.clientHeight));
-    const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
-    box.scrollTo({ top: y, behavior: calm ? 'auto' : 'smooth' });
+    let y = Math.max(goal(line), Math.min(goal(i), oy + at.bottom + LINE_BELOW - box.clientHeight));
+    if (g.hold && line > g.firstLine) y = Math.min(y, Math.max(0, goal(i) - g.hold));
+    glide(y);
+  }
+
+  /** 點譜換位置：那行看得到就不捲，被切到才捲到剛好完整；之後往下彈也維持在這個高度 */
+  function holdLine(g, line) {
+    const box = $('sheetBox');
+    const { lines } = sheet;
+    const oy = $('sheet').offsetTop;
+    const i = lines.indexOf(line);
+    const now = box.scrollTop;
+    const low = oy + line.bottom + LINE_BELOW - box.clientHeight;
+    const y = now > oy + line.top - 15 ? lineTop(oy, line) : Math.max(now, Math.min(low, lineTop(oy, line)));
+    if (Math.abs(y - now) > 1) glide(y);
+    const top = Math.min(i, lines.findIndex((l) => oy + l.top >= y));
+    Object.assign(g, { system: line.top, scrollLine: top, row: Math.max(1, i - top), hold: i > top ? lineTop(oy, line) - y : 0, firstLine: Math.min(g.firstLine ?? top, top) });
   }
 
   /** 縮到畫面放得下兩行；設定裡的大小當上限 */
@@ -562,7 +579,8 @@
       g.startEv = ev.i;
       g.judge.seek(ev.i);
     }
-    Object.assign(g, { trail: [], lastNote: performance.now(), head: ev.t, cursorEv: null, system: null, scrollLine: undefined, firstLine: undefined });
+    Object.assign(g, { trail: [], lastNote: performance.now(), head: ev.t, cursorEv: null });
+    holdLine(g, line);
   }
 
   /** 自由彈不判早晚，只用最近幾個音推算當下速度，讓落下音符跟著走 */
@@ -1171,7 +1189,7 @@
   let resizeTimer;
   addEventListener('resize', () => {
     clearTimeout(resizeTimer);
-    resizeTimer = setTimeout(() => { if (game?.sheetOn) { sheet.render(prefs.zoom / 100); fitSheet(); Object.assign(game, { cursorEv: null, system: null, scrollLine: undefined, firstLine: undefined }); } else if (reader) { sheet.render(prefs.zoom / 100); paginate(reader.measure); } }, 200);
+    resizeTimer = setTimeout(() => { if (game?.sheetOn) { sheet.render(prefs.zoom / 100); fitSheet(); Object.assign(game, { cursorEv: null, system: null, scrollLine: undefined, firstLine: undefined, row: undefined, hold: 0 }); } else if (reader) { sheet.render(prefs.zoom / 100); paginate(reader.measure); } }, 200);
   });
 
   globalThis.PQ = { start, setBpm, get game() { return game; }, get reader() { return reader; }, get report() { return lastReport?.r; }, prefs, section, records, importFiles };
