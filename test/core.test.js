@@ -166,18 +166,19 @@ test('完美彈奏兩種模式都是 SSS', () => {
 });
 
 test('程度越差分數越低，而且落在合理的等級', () => {
-  // 區間對齊等級分界：高手 SS 以上、熟練 A～SS、普通 B～A、生疏 D～C
+  // 最後兩組數字是平均總分的範圍：跟拍、自由彈（只看音準，所以比較高）
   const levels = [
-    ['高手', { jitter: 0.015, spread: 0.01, velSd: 6 }, 95, 100],
-    ['熟練', { jitter: 0.035, spread: 0.02, miss: 0.01, wrong: 0.01, velSd: 9 }, 80, 98],
-    ['普通', { jitter: 0.06, spread: 0.035, miss: 0.04, wrong: 0.04, velSd: 13 }, 70, 90],
-    ['生疏', { jitter: 0.1, spread: 0.06, miss: 0.12, wrong: 0.1, velSd: 18 }, 50, 70],
+    ['高手', { jitter: 0.015, spread: 0.01, velSd: 6 }, [97, 100], [97, 100]],
+    ['熟練', { jitter: 0.035, spread: 0.02, miss: 0.01, wrong: 0.01, velSd: 9 }, [88, 99], [92, 100]],
+    ['普通', { jitter: 0.06, spread: 0.035, miss: 0.04, wrong: 0.04, velSd: 13 }, [74, 92], [80, 94]],
+    ['生疏', { jitter: 0.1, spread: 0.06, miss: 0.12, wrong: 0.1, velSd: 18 }, [50, 74], [62, 82]],
   ];
   songs.forEach((_, i) => {
     const piece = C.buildPiece(load(i));
     for (const [mode, run] of [['跟拍', timed], ['自由', free]]) {
       let prev = 101;
-      for (const [name, o, lo, hi] of levels) {
+      for (const [name, o, ...ranges] of levels) {
+        const [lo, hi] = ranges[mode === '跟拍' ? 0 : 1];
         show(`${name} ${mode} #${i}`, run(piece, C.simulate(piece, { ...o, seed: 3 })));
         const s = avg((seed) => run(piece, C.simulate(piece, { ...o, seed })).total);
         assert.ok(s < prev, `${name} 應低於上一級`);
@@ -207,7 +208,7 @@ test('自由彈：整首放慢一半不扣節奏與穩定', () => {
   assert.ok(Math.abs(r.bpm - 56) <= 1);
 });
 
-test('自由彈：退回重彈與停頓能跟上，只影響流暢', () => {
+test('自由彈：退回重彈與停頓能跟上，不影響總分', () => {
   songs.forEach((_, i) => {
     const piece = C.buildPiece(load(i));
     const r = free(piece, C.simulate(piece, { jitter: 0.01, velSd: 4, restarts: [{ at: 20, by: 6 }, { at: 40, by: 14 }], stalls: [30] }));
@@ -217,7 +218,7 @@ test('自由彈：退回重彈與停頓能跟上，只影響流暢', () => {
     assert.equal(r.restarts, 2);
     assert.ok(r.stalls >= 1 && r.stalls <= 2, `停頓 ${r.stalls}`);
     assert.ok(r.axes.flow < 80 && r.axes.pitch > 90);
-    assert.ok(r.total < 90, '重彈過就不該拿 S');
+    assert.ok(r.total > 90);
   });
 });
 
@@ -280,7 +281,7 @@ test('自由彈：真的退回或跳段，幾個音內就跟上，並補認前�
   }
 });
 
-test('自由彈＋節拍器：重彈接在拍點上不扣，沒接在拍點上才扣', () => {
+test('自由彈＋節拍器：重彈接在拍點上，參考用的節奏和流暢不扣', () => {
   songs.forEach((_, k) => {
     const piece = C.buildPiece(load(k));
     const step = piece.events.length && (piece.bars[0].tEnd - piece.bars[0].t) / (piece.bars[0].len / C.beatUnit(piece.bars[0].num, piece.bars[0].den));
@@ -362,6 +363,19 @@ test('自由彈：點譜換位置，不算退回也不算漏音', () => {
   const f = new C.Follower(piece);
   f.seek(40);
   assert.equal(f.noteOn(37, 0, 70).ev, 40);
+});
+
+test('自由彈只看音對不對：早晚、停頓、重彈都不扣，彈錯才扣', () => {
+  const piece = C.buildPiece(load(1));
+  const messy = C.simulate(piece, { jitter: 0.09, spread: 0.06, wobble: 0.3, velSd: 18, stalls: [12, 30], restarts: [{ at: 20, by: 4 }] });
+  const r = free(piece, messy);
+  show('音全對但很亂', r);
+  assert.ok(r.total >= 98, `總分 ${r.total}`);
+  assert.equal(r.counts.OK, r.hits);
+  assert.equal(r.counts.PERFECT + r.counts.GREAT + r.counts.GOOD + r.counts.BAD, 0);
+  assert.ok(r.bars.every((b) => b.drift === 0 && b.stall === 0));
+  const wrong = free(piece, C.simulate(piece, { wrong: 0.15 }));
+  assert.ok(wrong.total < 90 && Math.abs(wrong.total - wrong.axes.pitch) <= 1);
 });
 
 test('錯音會標在正確的小節', () => {

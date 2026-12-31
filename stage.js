@@ -11,7 +11,7 @@
   const KEY = '#cfd9e3';
   const NOTE_INK = '#1f1c17'; // 譜印在紙色底上，底色見 style.css 的 --paper
   const HAND = { R: ['#ffa63d', '#d98420', '#8f5714'], L: ['#38d0ff', '#1fa3cf', '#13627f'] };
-  const JUDGE = { PERFECT: CYAN, GREAT: '#6ee07a', GOOD: '#ffd54a', BAD: RED, MISS: RED, WRONG: RED };
+  const JUDGE = { OK: CYAN, PERFECT: CYAN, GREAT: '#6ee07a', GOOD: '#ffd54a', BAD: RED, MISS: RED, WRONG: RED };
   const ABC = ['C', 'C♯', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'A♭', 'A', 'B♭', 'B'];
   const DO = ['Do', 'Do♯', 'Re', 'Mi♭', 'Mi', 'Fa', 'Fa♯', 'Sol', 'La♭', 'La', 'Si♭', 'Si'];
   const isBlack = (m) => [1, 3, 6, 8, 10].includes(m % 12);
@@ -114,7 +114,7 @@
       const now = performance.now();
       this.dents.push({ x: k.x + k.w / 2, w: k.w, at: now, color: HAND[note.hand][0] });
       if (calm.matches || !this.lanes) return;
-      const n = verdict === 'PERFECT' ? 9 : verdict === 'GREAT' ? 5 : 2;
+      const n = verdict === 'PERFECT' || verdict === 'OK' ? 9 : verdict === 'GREAT' ? 5 : 2;
       for (let i = 0; i < n && this.bits.length < 160; i++) {
         this.bits.push({
           x: k.x + k.w / 2, y: this.lineY, vx: (Math.random() - 0.5) * 340, vy: -220 - Math.random() * 300,

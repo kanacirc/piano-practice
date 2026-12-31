@@ -203,7 +203,6 @@
     if (score.tempoGuessed && (timed || metro)) notes.push('這份譜沒有標速度，先當成 BPM 96，可以自己改。');
     if (current.midi && mode === 'read') notes.push('MIDI 檔裡沒有五線譜，不能用看譜模式。');
     else if (current.midi && prefs.view === 'sheet') notes.push('MIDI 檔裡沒有五線譜，會改用落下音符。');
-    if (mode === 'free' && metro) notes.push('退回重彈只要接在拍點上，節奏和流暢都不扣分。');
     $('startBtn').disabled = mode === 'read' && !current.xml;
     $('setupNote').textContent = notes.join('');
   }
@@ -531,16 +530,6 @@
   function breakCombo(g) { g.combo = 0; stage.combo = 0; }
   function addCombo(g) { g.combo++; stage.combo = g.combo; stage.comboAt = performance.now(); }
 
-  /** 自由彈跟節拍器：只看離拍點多遠，重彈也一樣 */
-  function beatVerdict(g, r, ev, t) {
-    if (g.beats.length < 2) return ['PERFECT', ''];
-    const phase = C.beatPhase(barOf(g, ev), ev.beat);
-    let d = C.offBeat(g.beats, phase, t);
-    if (phase && r.jumpedBack) { const down = C.offBeat(g.beats, 0, t); if (Math.abs(down.e) < Math.abs(d.e)) d = down; }
-    const verdict = C.judge(d.e, Math.max(1, d.step / 0.6));
-    return [verdict, verdict === 'PERFECT' ? '' : d.e > 0 ? '晚' : '早'];
-  }
-
   /** 自由彈點譜：找最近的音，從那裡開始彈 */
   function pick(e) {
     const g = game;
@@ -575,26 +564,18 @@
     Object.assign(g, { trail: [], lastNote: performance.now(), head: ev.t, cursorEv: null, system: null, scrollLine: undefined, firstLine: undefined });
   }
 
-  /** 自由彈的即時判定：用最近幾個音推算當下速度，再看這個音早了還是晚了 */
-  function freeVerdict(g, ev, t) {
+  /** 自由彈不判早晚，只用最近幾個音推算當下速度，讓落下音符跟著走 */
+  function followPace(g, ev, t) {
     const last = g.trail.at(-1);
-    if (last && last.ev === ev) return last.verdict;
-    let verdict = 'GREAT';
+    if (last?.ev === ev) return;
+    if (last && ev.t <= last.x) g.trail = [];
     const line = g.trail.slice(-6);
     if (line.length >= 3) {
-      const a = line[0];
-      const b = line.at(-1);
-      const pace = (b.y - a.y) / Math.max(0.05, b.x - a.x);
-      g.pace = Math.min(5, Math.max(0.3, pace));
-      const off = t - (b.y + (ev.t - b.x) * g.pace);
-      if (off > 0.9 || ev.t <= b.x) g.trail = [];
-      else {
-        const bar = g.piece.bars.find((x) => x.idx === ev.m);
-        verdict = C.judge(off, Math.max(1, ((bar.tEnd - bar.t) / bar.len) * g.pace / 0.6));
-      }
-    } else if (last && ev.t <= last.x) g.trail = [];
-    g.trail.push({ ev, x: ev.t, y: t, verdict });
-    return verdict;
+      const [a, b] = [line[0], line.at(-1)];
+      g.pace = Math.min(5, Math.max(0.3, (b.y - a.y) / Math.max(0.05, b.x - a.x)));
+      if (t - (b.y + (ev.t - b.x) * g.pace) > 0.9) g.trail = [];
+    }
+    g.trail.push({ ev, x: ev.t, y: t });
   }
 
   function onPlayNote(e) {
@@ -654,8 +635,8 @@
         }
       }
       if (r.type === 'hit') {
-        if (g.metro) [r.judge, r.sub] = beatVerdict(g, r, evs[r.ev], t);
-        else r.judge = freeVerdict(g, evs[r.ev], t);
+        r.judge = 'OK';
+        followPace(g, evs[r.ev], t);
       }
     }
     g.lastNote = performance.now();
@@ -853,8 +834,8 @@
     }
     $('resBadge').replaceChildren(...badges.map(([t, c]) => el('span', { textContent: t, className: c })));
 
-    drawRadar(r.axes, g.demo ? null : prev?.axes);
-    const names = [['PERFECT', 'PERFECT'], ['GREAT', 'GREAT'], ['GOOD', 'GOOD'], ['BAD', 'BAD'], ['MISS', '漏音'], ['WRONG', '錯音']];
+    drawRadar(r.axes, g.demo ? null : prev?.axes, g.mode === 'free');
+    const names = [...(g.mode === 'free' ? [] : ['PERFECT', 'GREAT', 'GOOD', 'BAD'].map((k) => [k, k])), ['MISS', '漏音'], ['WRONG', '錯音']];
     $('counts').replaceChildren(...[...names.map(([k, n]) => [n, r.counts[k]]), ['最長連擊', r.maxCombo], ['彈對', `${r.hits}/${r.notes}`]]
       .map(([n, v]) => el('div', { className: (n === '漏音' || n === '錯音') && v ? 'bad' : '' }, el('dt', { textContent: n }), el('dd', { textContent: v }))));
     $('tips').replaceChildren(...r.tips.map((t) => el('li', { textContent: t })));
@@ -863,7 +844,7 @@
     drawBars(r);
 
     const bias = $('biasNote');
-    bias.hidden = !((g.mode === 'timed' || g.metro) && !g.demo && Math.abs(r.bias) >= 25 && r.hits >= 12);
+    bias.hidden = !(g.mode === 'timed' && !g.demo && Math.abs(r.bias) >= 25 && r.hits >= 12);
     if (!bias.hidden) {
       const btn = el('button', { className: 'text-btn', type: 'button', textContent: '套用補償', onclick: () => {
         prefs.offset = Math.max(-50, Math.min(250, prefs.offset + r.bias));
@@ -875,7 +856,7 @@
     drawResultSheet(g, r);
   }
 
-  function drawRadar(axes, prev) {
+  function drawRadar(axes, prev, free) {
     const s = $('radar');
     const cx = 220;
     const cy = 188;
@@ -904,7 +885,7 @@
       return c;
     });
     const note = $('axisNote');
-    const idle = prev ? '青色是這次，橘色虛線是之前的最佳成績' : '點軸的名稱看說明';
+    const idle = [free ? '自由彈只用音準算分，其他五項給你參考。' : '', prev ? '青色是這次，橘色虛線是之前的最佳成績' : '點軸的名稱看說明'].join('');
     note.textContent = idle;
     list.forEach((a, i) => {
       const [x, y] = at(i, 100);
@@ -973,7 +954,7 @@
     const box = $('resSheet');
     box.replaceChildren();
     if (!g.song.xml || g.demo) return;
-    const legend = el('div', { className: 'legend' }, ...[['hit', '彈對'], ['late', '早了或晚了'], ['miss', '漏掉或彈錯']].map(([k, t]) => {
+    const legend = el('div', { className: 'legend' }, ...[['hit', '彈對'], ...(g.mode === 'free' ? [] : [['late', '早了或晚了']]), ['miss', '漏掉或彈錯']].map(([k, t]) => {
       const i = el('i');
       i.style.background = MARK[k];
       return el('span', {}, i, t);

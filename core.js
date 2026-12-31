@@ -595,7 +595,7 @@
     return { start: (snapped ? want : press) - at, snapped };
   }
 
-  const WINDOW = { PERFECT: 0.05, GREAT: 0.1, GOOD: 0.18, BAD: 0.3 };
+  const WINDOW = { PERFECT: 0.07, GREAT: 0.13, GOOD: 0.21, BAD: 0.3 };
   const judge = (dt, scale = 1) => {
     const a = Math.abs(dt) / scale;
     return a <= WINDOW.PERFECT ? 'PERFECT' : a <= WINDOW.GREAT ? 'GREAT' : a <= WINDOW.GOOD ? 'GOOD' : 'BAD';
@@ -867,7 +867,7 @@
 
   const pitchScore = (hit, miss, wrong) => {
     const f1 = hit / (hit + 0.5 * (miss + wrong) || 1);
-    return 100 * clamp(1 - 2.2 * (1 - f1));
+    return 100 * clamp(1 - 1.7 * (1 - f1));
   };
 
   /** 拍號的一拍當 1，這個位置落在拍子裡的哪裡（0＝正拍、0.5＝後半拍）；弱起小節從缺的那幾拍之後算 */
@@ -1030,8 +1030,8 @@
     if (skipped) gaps++;
     const timingCredit = ({ e, beat }) => {
       const a = Math.abs(e);
-      const t0 = Math.max(0.025, 0.03 * beat);
-      const t1 = Math.max(0.15, 0.2 * beat);
+      const t0 = Math.max(0.045, 0.05 * beat);
+      const t1 = Math.max(0.2, 0.28 * beat);
       return clamp(1 - (a - t0) / (t1 - t0));
     };
     const rel = clamp(hitRate / 0.6);
@@ -1094,28 +1094,26 @@
       axes.touch = 100 * touch * rel;
     } else axes.touch = null;
 
-    // ── 總分：沒有資料的軸不列入。音彈錯了或一直重來，其他軸再高也救不回來
+    // ── 總分：自由彈只看音有沒有彈對，其他軸只給參考。跟拍則是：沒有資料的軸不列入。音彈錯了或一直重來，其他軸再高也救不回來
     let sum = 0;
     let weight = 0;
     for (const a of AXES) if (axes[a.key] !== null) { sum += axes[a.key] * a.weight; weight += a.weight; }
-    const total = range.length ? Math.min(sum / weight, axes.pitch + 10, axes.flow + 35) : 0;
+    const total = !range.length ? 0 : free ? axes.pitch : Math.min(sum / weight, axes.pitch + 10, axes.flow + 35);
 
     // ── 判定數與最長連擊
-    const counts = { PERFECT: 0, GREAT: 0, GOOD: 0, BAD: 0, MISS: missCount, WRONG: extras.length };
+    const counts = { OK: 0, PERFECT: 0, GREAT: 0, GOOD: 0, BAD: 0, MISS: missCount, WRONG: extras.length };
     const verdict = new Map();
     const wrongAt = new Map();
     for (const x of extras) wrongAt.set(x.ev, (wrongAt.get(x.ev) || 0) + 1);
     let combo = 0;
     let maxCombo = 0;
     for (const ev of range) {
-      const r = residual.get(ev.i);
       if (wrongAt.has(ev.i)) combo = 0;
       for (const n of ev.notes) {
         const h = hits.get(n.id);
         let v = 'MISS';
         if (h) {
-          if (!free) v = judge(h.t - n.t - offset);
-          else v = r ? judge(r.e, Math.max(1, r.beat / 0.6)) : 'GREAT';
+          v = free ? 'OK' : judge(h.t - n.t - offset);
           counts[v]++;
         }
         verdict.set(n.id, v);
@@ -1131,14 +1129,14 @@
       const hit = ns.filter((n) => hits.has(n.id)).length;
       const wrong = evs.reduce((s, e) => s + (wrongAt.get(e.i) || 0), 0);
       const rs = evs.map((e) => residual.get(e.i)).filter(Boolean);
-      const stall = barStalls.get(b.idx) || 0;
+      const stall = free ? 0 : barStalls.get(b.idx) || 0;
       if (!ns.length) return { idx: b.idx, label: b.label, score: null, miss: 0, wrong: 0, stall, drift: 0 };
       const p = pitchScore(hit, ns.length - hit, wrong);
       const r = rs.length ? 100 * mean(rs.map(timingCredit)) * clamp(hit / ns.length / 0.6) : p;
       return {
         idx: b.idx, label: b.label, miss: ns.length - hit, wrong, stall,
-        drift: rs.length ? mean(rs.map((x) => x.e)) : 0,
-        score: Math.round(clamp(0.65 * p + 0.35 * r - 15 * stall, 0, 100)),
+        drift: rs.length && !free ? mean(rs.map((x) => x.e)) : 0,
+        score: Math.round(free ? p : clamp(0.65 * p + 0.35 * r - 15 * stall, 0, 100)),
       };
     });
     const weak = weakest(bars);
@@ -1148,7 +1146,7 @@
     const py = pace.reduce((s, p) => s + p[1], 0);
     const rounded = Object.fromEntries(Object.entries(axes).map(([k, v]) => [k, v === null ? null : Math.round(v)]));
     const report = {
-      mode, metro: !!beats, total: Math.floor(total * 10) / 10, grade: gradeOf(total), axes: rounded, counts, maxCombo, verdict, bars, weak,
+      mode, total: Math.floor(total * 10) / 10, grade: gradeOf(total), axes: rounded, counts, maxCombo, verdict, bars, weak,
       notes: notes.length, hits: got.length, stalls, gaps, restarts: Math.round(restarts), complete,
       fullCombo: complete && missCount === 0 && extras.length === 0 && counts.BAD === 0,
       reachedBar: range.length ? piece.bars.find((b) => b.idx === range[range.length - 1].m)?.label : null,
@@ -1183,11 +1181,11 @@
       const span = r.weak.labelFrom === r.weak.labelTo ? `第 ${r.weak.labelFrom} 小節` : `第 ${r.weak.labelFrom}–${r.weak.labelTo} 小節`;
       tips.push(`${span}失分最多，先放慢單獨練這一段。`);
     }
-    const low = AXES.filter((a) => axes[a.key] !== null && axes[a.key] < 85).sort((a, b) => axes[a.key] - axes[b.key]);
+    const low = AXES.filter((a) => (r.mode !== 'free' || a.key === 'pitch') && axes[a.key] !== null && axes[a.key] < 85).sort((a, b) => axes[a.key] - axes[b.key]);
     for (const a of low.slice(0, 2)) {
       if (a.key === 'pitch') tips.push(`漏 ${r.counts.MISS} 個音、多彈 ${r.counts.WRONG} 個音。先把音彈對，再加速度。`);
-      if (a.key === 'rhythm') tips.push(r.metro ? '有些音沒落在拍點上，先聽幾拍，或把速度放慢再跟。' : '音的長短不夠準，開節拍器、邊數拍子邊彈。');
-      if (a.key === 'flow') tips.push(r.metro && r.stalls + r.restarts > 0 ? `有 ${r.stalls + r.restarts} 次重彈或停頓沒接回拍點，等到下一拍再進來。` : r.stalls + r.restarts > 0 ? `停頓 ${r.stalls} 次、退回重彈 ${r.restarts} 次。彈錯先別回頭，練習把整段彈完。` : `有 ${r.gaps} 個地方斷掉沒彈到，先降速度讓手跟得上。`);
+      if (a.key === 'rhythm') tips.push('音的長短不夠準，開節拍器、邊數拍子邊彈。');
+      if (a.key === 'flow') tips.push(r.stalls + r.restarts > 0 ? `停頓 ${r.stalls} 次、退回重彈 ${r.restarts} 次。彈錯先別回頭，練習把整段彈完。` : `有 ${r.gaps} 個地方斷掉沒彈到，先降速度讓手跟得上。`);
       if (a.key === 'steady') tips.push('速度忽快忽慢，通常是簡單的地方衝、難的地方拖。');
       if (a.key === 'sync') tips.push('和弦或兩手沒有同時下鍵，放慢到能一起按下去為止。');
       if (a.key === 'touch') tips.push('有些音突然特別大聲或特別小聲，注意手指力道與強弱記號。');
