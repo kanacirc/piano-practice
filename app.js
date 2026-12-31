@@ -375,6 +375,7 @@
   function stop() {
     game = null;
     reader = null;
+    $('pauseBox').hidden = true;
     Sound.silence();
     wakeLock?.release().catch(() => {});
     wakeLock = null;
@@ -727,14 +728,15 @@
     const { measures } = current.score;
     const row = (i) => lines.findIndex((l) => l.top === lineOf[measures[i].written]);
     const rows = [];
-    for (let i = section.from; i <= section.to; i++) rows.push(row(i));
+    // 合併成一格的多小節休止，後面幾小節在譜上找不到，算在前一小節那行
+    for (let i = section.from; i <= section.to; i++) { const r = row(i); rows.push(r >= 0 ? r : rows.at(-1) ?? 0); }
     const room = $('sheetBox').clientHeight - LINE_ABOVE - LINE_BELOW;
     const end = Math.max(...rows);
     reader.pages = [];
     for (let a = Math.min(...rows); a <= end;) {
       let b = a;
       while (b < end && lines[b + 1].bottom - lines[a].top <= room) b++;
-      reader.pages.push({ a, b, measure: section.from + rows.findIndex((r) => r >= a && r <= b) });
+      reader.pages.push({ a, b, measure: section.from + Math.max(0, rows.findIndex((r) => r >= a && r <= b)) });
       a = b + 1;
     }
     const at = rows[measure - section.from];
