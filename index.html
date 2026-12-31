@@ -6,7 +6,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="theme-color" content="#101822">
 <title>琴鍵闖關</title>
-<link rel="stylesheet" href="style.css?v=20261231">
+<link rel="stylesheet" href="style.css?v=20261231b">
 </head>
 <body data-screen="home">
 
@@ -40,15 +40,16 @@
       <legend>玩法</legend>
       <label><input type="radio" name="mode" value="timed"><span><b>跟拍挑戰</b><small>先聽節拍器，彈下第一個音就開始</small></span></label>
       <label><input type="radio" name="mode" value="free"><span><b>自由彈</b><small>譜會等你，停下來或重彈都跟得上</small></span></label>
+      <label><input type="radio" name="mode" value="read"><span><b>看譜</b><small>只看譜，不用接琴、不評分，點畫面換頁</small></span></label>
     </fieldset>
 
     <div class="opts">
-      <fieldset class="seg"><legend>彈哪隻手</legend>
+      <fieldset class="seg" id="handsField"><legend>彈哪隻手</legend>
         <label><input type="radio" name="hands" value="both"><span>雙手</span></label>
         <label><input type="radio" name="hands" value="R"><span>右手</span></label>
         <label><input type="radio" name="hands" value="L"><span>左手</span></label>
       </fieldset>
-      <fieldset class="seg"><legend>畫面</legend>
+      <fieldset class="seg" id="viewField"><legend>畫面</legend>
         <label><input type="radio" name="view" value="sheet"><span>五線譜</span></label>
         <label><input type="radio" name="view" value="fall"><span>落下音符</span></label>
       </fieldset>
@@ -106,6 +107,8 @@
     <div class="hud-left"><b id="hudTitle"></b><span id="hudBar"></span></div>
     <div class="hud-mid"><i id="progress"></i></div>
     <div class="hud-right">
+      <button id="readMetro" class="key small" type="button" aria-pressed="false">節拍器</button>
+      <button id="readExit" class="key small" type="button">回選曲</button>
       <span class="acc"><b id="hudAcc">100</b>%</span>
       <button id="finishBtn" class="key small" type="button">看成績</button>
       <button id="pauseBtn" class="key small" type="button">暫停</button>
@@ -175,16 +178,18 @@
   </fieldset>
   <div class="field"><label for="zoom">五線譜大小 <output id="zoomOut"></output></label>
     <input id="zoom" type="range" min="60" max="160" step="10"></div>
+  <div class="field checks"><label><input id="piano" type="checkbox"> 五線譜下方顯示鋼琴鍵盤</label>
+    <small>關掉後譜的空間比較大。落下音符的畫面一定會有鍵盤。</small></div>
   <div class="go"><button class="key" type="button" data-close>完成</button></div>
 </dialog>
 
 <div id="toast" role="alert"></div>
 
 <script src="vendor/opensheetmusicdisplay.min.js" defer></script>
-<script src="core.js?v=20261231" defer></script>
-<script src="songs.js?v=20261231" defer></script>
-<script src="input.js?v=20261231" defer></script>
-<script src="stage.js?v=20261231" defer></script>
-<script src="app.js?v=20261231" defer></script>
+<script src="core.js?v=20261231b" defer></script>
+<script src="songs.js?v=20261231b" defer></script>
+<script src="input.js?v=20261231b" defer></script>
+<script src="stage.js?v=20261231b" defer></script>
+<script src="app.js?v=20261231b" defer></script>
 </body>
 </html>

@@ -33,12 +33,15 @@ python3 -m http.server 8000        # 本機預覽；直接用 file:// 開也可�
 
 - 用一般 `<script defer>` 載入，**不能改成 ES module**：那樣用 `file://` 開會被瀏覽器擋。各檔把自己掛在 `globalThis`：`PianoCore`、`PianoSongs`、`PianoInput`、`PianoStage`。
 - `core.js` 不碰 DOM，瀏覽器和 Node 共用。評分、對譜、讀檔的邏輯都放這裡，才測得到。
-- 兩種玩法共用 `analyze()`，輸入不同：
+- 跟拍和自由彈共用 `analyze()`，輸入不同：
   - **跟拍挑戰**：`TimedJudge`，譜的時間固定往前走。進歌後先空打節拍器，彈對第一個音才開始；`alignStart()` 決定要對齊拍點，還是以按下的時間為準。
   - **自由彈**：`Follower`，用 online Viterbi 靠音高找出彈到哪裡，容許停頓、漏音、退回重彈。彈的當下顯示的是暫定結果，成績以 `result()` 回溯整條路徑為準。
   - `Follower.state` 是目前最可能的位置，`pos` 是確認過的位置。畫面（游標、標色、捲動）只看 `pos`：遠距離的跳要連續幾個音都支持才跟過去，之前回傳 `unsure`，確認後用 `late` 補認。調 `COST`、`CONFIRM` 要同時看「誤跳」和「真的退回時跟得多快」，兩邊都有測試。
 - 五線譜捲動：正在彈的那行放在第二行，上一行留著，一次捲一行（`scrollToLine`）；`fitSheet()` 會縮小譜讓兩行放得下，設定裡的大小是上限。
-- 節拍器只有跟拍挑戰有。`Sound.alive()` 檢查聲音是否被系統中斷；重開 `AudioContext` 只能在使用者點擊當下做。
+- 自由彈開節拍器（`prefs.freeMetro`）時，拍點固定往前走、時間 0 是某一下拍點，跟譜上的位置無關；`result.beats` 交給 `analyze()`，只看每個音離拍點多遠（`offBeat`），接在拍點上的重彈和停頓不扣分。
+- 自由彈點譜換位置是 `Follower.seek()`：不算退回，跳過沒彈的不算漏音（`analyze()` 的 `parts`）。
+- 看譜模式不建立 `game`，狀態在 `reader`；整頁翻、用 `clipPath` 遮掉上下頁露出的半截。給不能接 MIDI 的鋼琴用，不能要求先連接。
+- 節拍器開關每種玩法各自記（`METRO`）。`Sound.alive()` 檢查聲音是否被系統中斷；重開 `AudioContext` 只能在使用者點擊當下做。
 - 速度存的是「相對原譜的倍率」（`prefs.tempo[曲目 id]`），畫面一律用 BPM。中途變速的曲子才會等比例跟著變。
 - 五線譜標色靠 `小節:拍位:音高` 對應 OSMD 畫出來的符頭（`stage.js` 的 `keyOf` 與 `Sheet.index()`）。改讀譜邏輯後，要確認每個音都還找得到（`sheet.where(note)`）。
 - 給 OSMD 的一定是 `Document`，不是字串：它會把不像 XML 的短字串當成網址去抓。

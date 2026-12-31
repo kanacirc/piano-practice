@@ -280,6 +280,90 @@ test('自由彈：真的退回或跳段，幾個音內就跟上，並補認前�
   }
 });
 
+test('自由彈＋節拍器：重彈接在拍點上不扣，沒接在拍點上才扣', () => {
+  songs.forEach((_, k) => {
+    const piece = C.buildPiece(load(k));
+    const step = piece.events.length && (piece.bars[0].tEnd - piece.bars[0].t) / (piece.bars[0].len / C.beatUnit(piece.bars[0].num, piece.bars[0].den));
+    const beats = Array.from({ length: 400 }, (_, i) => i * step);
+    // 每 12 個 event 就彈錯一次，隔幾拍後從那個小節的頭重彈；late＝重彈時偏離拍點多少拍
+    const play = (late, lag = 0) => {
+      const f = new C.Follower(piece);
+      let shift = lag;
+      let next = 12;
+      for (let i = 0; i < piece.events.length; i++) {
+        const ev = piece.events[i];
+        for (const n of ev.notes) f.noteOn(n.midi, ev.t + shift, 70);
+        if (i !== next) continue;
+        next += 12;
+        const to = piece.events.findIndex((e) => e.m === ev.m);
+        const beatsGone = Math.ceil((ev.t - piece.events[to].t) / step + 0.01) + 1;
+        shift += (beatsGone + late) * step;
+        i = to - 1;
+      }
+      return C.analyze(piece, { ...f.result(), beats });
+    };
+    const on = play(0);
+    const off = play(0.4);
+    show(`重彈在拍點 #${k}`, on);
+    show(`重彈不在拍點 #${k}`, off);
+    assert.equal(on.stalls + on.restarts, 0);
+    assert.ok(on.axes.rhythm >= 95 && on.axes.flow >= 98, `節奏 ${on.axes.rhythm} 流暢 ${on.axes.flow}`);
+    assert.ok(off.axes.rhythm < on.axes.rhythm - 20 && off.axes.flow < on.axes.flow - 10);
+    // 藍牙的固定延遲不算在節奏頭上
+    const lag = play(0, 0.07);
+    assert.equal(lag.bias, 70);
+    assert.ok(lag.axes.rhythm >= 95);
+  });
+});
+
+test('拍點：弱起、複拍子與後半拍的位置', () => {
+  const bar = (o) => ({ idx: 1, beat: 0, num: 4, den: 4, len: 4, nominal: 4, ...o });
+  assert.equal(C.beatPhase(bar(), 2), 0);
+  assert.equal(C.beatPhase(bar(), 2.5), 0.5);
+  assert.equal(C.beatPhase(bar({ idx: 0, len: 0.5 }), 0), 0.5);
+  assert.ok(Math.abs(C.beatPhase(bar({ num: 6, den: 8, len: 3, nominal: 3 }), 0.5) - 1 / 3) < 1e-9);
+  const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-9, `${a} ≠ ${b}`);
+  const beats = [0, 0.5, 1, 1.5];
+  near(C.offBeat(beats, 0, 1.04).e, 0.04);
+  near(C.offBeat(beats, 0, 0.96).e, -0.04);
+  near(C.offBeat(beats, 0.5, 0.78).e, 0.03);
+  near(C.offBeat(beats, 0, 2.02).e, 0.02);
+});
+
+test('自由彈：點譜換位置，不算退回也不算漏音', () => {
+  const piece = C.buildPiece(load(1));
+  const run = (...spans) => {
+    const f = new C.Follower(piece);
+    let t = 0;
+    for (const [from, to] of spans) {
+      f.seek(from);
+      for (let i = from; i <= to; i++) {
+        for (const n of piece.events[i].notes) {
+          const r = f.noteOn(n.midi, t, 70);
+          assert.equal(r.ev, i);
+          assert.equal(r.type, 'hit');
+          assert.equal(r.jumpedBack, false);
+        }
+        t += piece.events[i + 1] ? piece.events[i + 1].t - piece.events[i].t : 1;
+      }
+      t += 3; // 換位置花的時間
+    }
+    return C.analyze(piece, f.result());
+  };
+  const last = piece.events.length - 1;
+  for (const spans of [[[20, last]], [[0, 12], [40, last]], [[30, 45], [5, 15]], [[0, 20], [8, last]]]) {
+    const r = run(...spans);
+    assert.equal(r.counts.MISS + r.counts.WRONG, 0);
+    assert.equal(r.stalls + r.restarts + r.gaps, 0, JSON.stringify(spans));
+    assert.equal(r.grade, 'SSS');
+    assert.equal(r.complete, spans.length === 2 && spans[0][1] >= spans[1][0] && spans[0][0] === 0);
+  }
+  // 跳過去第一個音就彈錯，位置也要留在指定的地方
+  const f = new C.Follower(piece);
+  f.seek(40);
+  assert.equal(f.noteOn(37, 0, 70).ev, 40);
+});
+
 test('錯音會標在正確的小節', () => {
   const piece = C.buildPiece(load(2));
   const perf = C.simulate(piece, { velSd: 3 });

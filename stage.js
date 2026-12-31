@@ -49,7 +49,8 @@
       canvas.addEventListener('pointercancel', up);
     }
 
-    setPiece(piece, { labels = 'none', lanes = true, guide = false } = {}) {
+    setPiece(piece, { labels = 'none', lanes = true, guide = false, piano = true } = {}) {
+      this.piano = piano || lanes;
       this.piece = piece;
       this.labels = labels;
       this.lanes = lanes;
@@ -86,7 +87,7 @@
       const whites = [];
       for (let m = this.lo; m <= this.hi; m++) if (!isBlack(m)) whites.push(m);
       const W = this.w / whites.length;
-      this.keyH = Math.min(W * 5.2, this.lanes ? this.h * 0.24 : this.h - 62);
+      this.keyH = this.piano ? Math.min(W * 5.2, this.lanes ? this.h * 0.24 : this.h - 62) : 0;
       this.lineY = this.h - this.keyH - 12;
       this.keys.clear();
       whites.forEach((m, i) => this.keys.set(m, { x: i * W, w: W, black: false }));
@@ -97,7 +98,7 @@
     }
 
     keyAt(x, y) {
-      if (y < this.lineY) return null;
+      if (y < this.lineY || !this.piano) return null;
       const inside = [...this.keys].filter(([, k]) => x >= k.x && x < k.x + k.w);
       const black = inside.find(([, k]) => k.black && y < this.lineY + 12 + this.keyH * 0.62);
       return (black || inside.find(([, k]) => !k.black))?.[0] ?? null;
@@ -134,7 +135,7 @@
       c.clearRect(0, 0, w, h);
       if (this.lanes) this.drawLanes(head, now);
       this.drawLine(now);
-      this.drawKeys(expected);
+      if (this.piano) this.drawKeys(expected);
       this.drawBits(dt, now);
       this.drawPop(now);
     }
@@ -397,6 +398,7 @@
     index() {
       this.notes.clear();
       const rows = new Map();
+      this.lineOf = []; // 譜上第幾小節 → 在哪一行（那一行的 top）
       const unit = 10 * this.zoom;
       const base = this.host.getBoundingClientRect();
       this.osmd.GraphicSheet.MeasureList.forEach((staves, written) => {
@@ -407,6 +409,7 @@
           const top = lines[0].PositionAndShape.AbsolutePosition.y * unit;
           const bottom = (lines[lines.length - 1].PositionAndShape.AbsolutePosition.y + 4) * unit;
           rows.set(top, bottom);
+          this.lineOf[written] = top;
           for (const se of gm.staffEntries) for (const ve of se.graphicalVoiceEntries) for (const gn of ve.notes) {
             const src = gn.sourceNote;
             if (!src || src.isRest() || src.IsGraceNote) continue;

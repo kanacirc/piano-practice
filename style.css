@@ -114,7 +114,7 @@ legend, .label, .field > label { font-size: 14px; font-weight: 600; letter-spaci
 output { font-size: 15px; font-variant-numeric: tabular-nums; letter-spacing: 0; color: var(--cyan); margin-left: 6px; }
 fieldset { min-width: 0; }
 fieldset input[type='radio'] { position: absolute; opacity: 0; width: 1px; height: 1px; }
-.modes { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.modes { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; }
 .modes legend { grid-column: 1 / -1; }
 .modes span { display: block; height: 100%; padding: 14px 18px; border: 1px solid var(--border-hi); border-radius: 8px; background: linear-gradient(180deg, var(--panel-2), var(--panel)); color: var(--text-2); }
 .modes b { display: block; font-size: 18px; font-weight: 600; }
@@ -162,7 +162,8 @@ select:hover { border-color: var(--cyan-dim); }
 .history h3 { font-size: 14px; font-weight: 600; letter-spacing: .04em; color: var(--muted); margin: 0 0 8px; }
 
 /* ── 演奏 ── */
-#play { position: relative; overflow: hidden; background: radial-gradient(ellipse 70% 60% at 50% 78%, rgb(56 208 255 / .08), transparent 70%), var(--grid), var(--bg); touch-action: none; user-select: none; -webkit-user-select: none; }
+#play { position: relative; overflow: hidden; background: radial-gradient(ellipse 70% 60% at 50% 78%, rgb(56 208 255 / .08), transparent 70%), var(--grid), var(--bg); user-select: none; -webkit-user-select: none; }
+#stage, .hud, #sheetBox { touch-action: none; }
 #stage { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 .hud { position: absolute; inset: 0 0 auto; display: grid; grid-template-columns: 1fr minmax(120px, 34%) 1fr; align-items: center; gap: 20px; padding: max(9px, env(safe-area-inset-top)) 20px 9px; min-height: 60px; background: linear-gradient(180deg, var(--panel), var(--side)); border-bottom: 1px solid var(--border-hi); }
 .hud-left { display: flex; gap: 12px; align-items: baseline; min-width: 0; }
@@ -190,6 +191,16 @@ select:hover { border-color: var(--cyan-dim); }
 #sheetBox { position: absolute; inset: 61px 0 24%; overflow: hidden auto; background: var(--paper); scrollbar-color: #a79f8c transparent; display: none; }
 #play.sheet #sheetBox { display: block; }
 #play.sheet #stage { top: 76%; height: 24%; }
+#play.sheet.nokeys #sheetBox { bottom: 62px; }
+#play.sheet.nokeys #stage { top: auto; bottom: 0; height: 62px; }
+#play.sheet.nokeys #cue { top: calc(100% - 59px); }
+/* 自由彈：譜可以用手指捲、可以點，選要從哪裡彈 */
+#play.pick #sheetBox { touch-action: pan-y; cursor: pointer; }
+/* 看譜：整個畫面都是譜，一次翻一頁 */
+#play.read #sheetBox { bottom: 0; overflow: hidden; cursor: pointer; }
+#play.read :is(#stage, #sheetCursor, #cue, .acc, #finishBtn, #pauseBtn), #play:not(.read) :is(#readMetro, #readExit) { display: none !important; }
+#play.read #sheetPaper { padding-bottom: 100vh; }
+#readMetro[aria-pressed='false'] { background: transparent; border-color: var(--border-hi); color: var(--text-2); }
 #sheetPaper { position: relative; padding: 0 12px 40vh; }
 #sheetCursor { position: absolute; left: 0; top: 0; width: 34px; border-radius: 4px; background: rgb(10 120 194 / .16); border-inline: 1px solid rgb(10 120 194 / .4); display: none; }
 

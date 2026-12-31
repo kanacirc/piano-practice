@@ -27,6 +27,7 @@
   const saved = store.get('pq.prefs', {});
   const prefs = {
     mode: 'timed', hands: 'both', view: 'sheet', tempo: {}, metronome: true, volume: 60, tone: 'beep', accent: true, accompany: false, repeats: true,
+    freeMetro: false, readMetro: false, piano: true,
     offset: 0, labels: 'do', zoom: 130, song: null, ...saved,
   };
   // 第 2 版起預設五線譜；舊設定只切換這一次，之後照使用者選的
@@ -142,7 +143,7 @@
     const options = () => score.measures.map((x, i) => el('option', { value: i, textContent: x.label }));
     $('from').replaceChildren(...options());
     $('to').replaceChildren(...options());
-    for (const k of ['metronome', 'accompany', 'repeats']) $(k).checked = prefs[k];
+    for (const k of ['accompany', 'repeats']) $(k).checked = prefs[k];
     refreshSetup();
     drawHistory();
   }
@@ -151,9 +152,9 @@
   const UNIT = { 2: '二分音符', 1.5: '附點四分音符', 0.75: '附點八分音符', 0.5: '八分音符' };
   const BPM_MIN = 20;
   const BPM_MAX = 300;
-  function scoreBpm() {
+  function scoreBpm(index = section.from) {
     const { score } = current;
-    const m = score.measures[section.from];
+    const m = score.measures[index];
     const at = score.tempos.findLast((t) => t.beat <= m.beat + 0.01) || score.tempos[0];
     const unit = C.beatUnit(m.num, m.den);
     return { bpm: at.bpm / unit, unit };
@@ -169,9 +170,16 @@
     refreshSetup();
   }
 
+  // 節拍器在每種玩法各自記開關：自由彈和看譜預設不開
+  const METRO = { timed: 'metronome', free: 'freeMetro', read: 'readMetro' };
+
   function refreshSetup() {
     const { score } = current;
-    const timed = prefs.mode === 'timed';
+    const { mode } = prefs;
+    const timed = mode === 'timed';
+    const metro = prefs[METRO[mode]];
+    $('metronome').checked = metro;
+    $('handsField').hidden = $('viewField').hidden = mode === 'read';
     $('from').value = section.from;
     $('to').value = section.to;
     const parts = C.sectionsOf(score);
@@ -183,9 +191,8 @@
       return b;
     }));
     $('wholeSong').hidden = section.from === 0 && section.to === score.measures.length - 1;
-    $('bpmField').hidden = !timed;
-    $('metroField').hidden = !timed;
-    $('accentField').hidden = !timed;
+    $('bpmField').hidden = !timed && !metro;
+    $('accentField').hidden = mode === 'free' || (mode === 'read' && !metro); // 自由彈不知道會重彈幾次，每一拍都一樣
     $('accompField').hidden = !timed || prefs.hands === 'both';
     $('repeatField').hidden = !score.hasRepeat;
     const { bpm, unit } = scoreBpm();
@@ -193,8 +200,11 @@
     $('bpmNote').textContent = `原譜 ${Math.round(bpm)}${unit === 1 ? '' : `，以${UNIT[unit] || '譜上的一拍'}為一拍`}`;
     $('bpmReset').hidden = Math.round(bpm * ratio()) === Math.round(bpm);
     const notes = [];
-    if (score.tempoGuessed && timed) notes.push('這份譜沒有標速度，先當成 BPM 96，可以自己改。');
-    if (current.midi && prefs.view === 'sheet') notes.push('MIDI 檔裡沒有五線譜，會改用落下音符。');
+    if (score.tempoGuessed && (timed || metro)) notes.push('這份譜沒有標速度，先當成 BPM 96，可以自己改。');
+    if (current.midi && mode === 'read') notes.push('MIDI 檔裡沒有五線譜，不能用看譜模式。');
+    else if (current.midi && prefs.view === 'sheet') notes.push('MIDI 檔裡沒有五線譜，會改用落下音符。');
+    if (mode === 'free' && metro) notes.push('退回重彈只要接在拍點上，節奏和流暢都不扣分。');
+    $('startBtn').disabled = mode === 'read' && !current.xml;
     $('setupNote').textContent = notes.join('');
   }
 
@@ -218,7 +228,7 @@
     s.append(svg('polyline', { points: line, fill: 'none', stroke: '#38d0ff', 'stroke-width': 2, 'stroke-linejoin': 'round' }));
     rows.forEach((r, i) => {
       const g = svg('g');
-      g.append(svg('title', {}, `${new Date(r.at).toLocaleString('zh-TW', { dateStyle: 'short', timeStyle: 'short' })}　${r.grade} ${r.total} 分${r.mode === 'timed' ? (r.bpm ? `・BPM ${r.bpm}` : `・速度 ${r.speed}%`) : '・自由彈'}`));
+      g.append(svg('title', {}, `${new Date(r.at).toLocaleString('zh-TW', { dateStyle: 'short', timeStyle: 'short' })}　${r.grade} ${r.total} 分${r.mode === 'timed' ? (r.bpm ? `・BPM ${r.bpm}` : `・速度 ${r.speed}%`) : `・自由彈${r.bpm ? `，節拍器 ${r.bpm}` : ''}`}`));
       g.append(svg('circle', { cx: x(i), cy: y(r.total), r: 13, fill: 'transparent' }));
       g.append(svg('circle', { cx: x(i), cy: y(r.total), r: 4.5, fill: '#38d0ff', stroke: '#101822', 'stroke-width': 2 }));
       s.append(g);
@@ -231,6 +241,7 @@
   const stage = new Stage($('stage'));
   const sheet = new Sheet($('sheet'));
   let game = null;
+  let reader = null; // 看譜模式
   let lastReport = null;
   let wakeLock = null;
 
@@ -240,7 +251,9 @@
     Sound.unlock();
     const { score } = current;
     const mode = demo ? 'timed' : prefs.mode;
-    const speed = mode === 'timed' ? tempo : 1;
+    if (mode === 'read') { startRead(); return; }
+    const metro = mode === 'free' && prefs.freeMetro;
+    const speed = mode === 'timed' || metro ? tempo : 1;
     const { bpm: written, unit } = scoreBpm();
     let piece;
     try {
@@ -248,17 +261,21 @@
     } catch (e) { toast(e.message); return; }
     if (game) stop();
     $('toast').classList.remove('show');
+    $('sheet').style.clipPath = '';
     const lanes = !(prefs.view === 'sheet' && current.xml);
     show('play');
+    $('play').classList.remove('read');
     $('play').classList.toggle('sheet', !lanes);
+    $('play').classList.toggle('nokeys', !lanes && !prefs.piano);
+    $('play').classList.toggle('pick', !lanes && mode === 'free');
     $('pauseBox').hidden = true;
     $('hudTitle').textContent = current.title;
-    $('finishBtn').hidden = mode === 'timed';
+    $('finishBtn').hidden = mode === 'timed' || metro;
     $('cue').replaceChildren();
-    stage.setPiece(piece, { labels: prefs.labels, lanes });
+    stage.setPiece(piece, { labels: prefs.labels, lanes, piano: prefs.piano });
     if (!lanes) {
       try { await sheet.load(current.xml, prefs.zoom / 100); fitSheet(); }
-      catch (e) { console.error(e); toast('這份譜畫不出五線譜，改用落下音符。'); $('play').classList.remove('sheet'); stage.setPiece(piece, { labels: prefs.labels }); }
+      catch (e) { console.error(e); toast('這份譜畫不出五線譜，改用落下音符。'); $('play').classList.remove('sheet', 'nokeys', 'pick'); stage.setPiece(piece, { labels: prefs.labels }); }
       $('sheetBox').scrollTop = 0;
     }
     const b = piece.bars[0];
@@ -271,10 +288,13 @@
       const n = Math.round((bar.len * bar.den) / 4);
       for (let i = 0; i < n; i++) clicks.push({ t: bar.t + ((bar.tEnd - bar.t) * i) / n, level: clickLevel(bar, skip + (i * 4) / bar.den) });
     }
+    // 自由彈跟節拍器：只打正拍，不打拍子中間的細分
+    const pulse = C.beatUnit(b.num, b.den);
+    const waiting = mode === 'timed' ? { bar: b, step: beatSec } : { bar: { num: Math.max(1, Math.round(b.nominal / pulse)), den: 4 }, step: pulseAt(b) };
     game = {
-      piece, mode, demo, speed, tempo, unit, bpm: Math.round(written * speed), score, song: current, sheetOn: !lanes && $('play').classList.contains('sheet'),
+      piece, mode, demo, metro, startEv: 0, beats: [], seeks: [], speed, tempo, unit, bpm: Math.round(written * speed), score, song: current, sheetOn: !lanes && $('play').classList.contains('sheet'),
       t0: performance.now() + b.num * beatSec * 1000 + 700,
-      waiting: mode === 'timed' && !demo ? { bar: b, step: beatSec, grid: performance.now() + 500, n: 0, queue: [] } : null,
+      waiting: (mode === 'timed' && !demo) || metro ? { ...waiting, grid: performance.now() + 500, n: 0, queue: [] } : null,
       judge: mode === 'timed' ? new C.TimedJudge(piece) : new C.Follower(piece),
       clicks, click: 0, bot: demo ? C.simulate(piece, { velSd: 3 }) : [], botAt: 0, botOff: [],
       ghostAt: 0, head: 0, started: false, lastNote: 0, trail: [], combo: 0, hits: 0, bad: 0,
@@ -282,13 +302,17 @@
       hands: prefs.hands, from: section.from, to: section.to,
     };
     if (game.waiting) drawWaiting(game);
-    if (mode === 'free') $('cue').replaceChildren(el('span', { textContent: '彈下第一個音就開始' }));
+    else if (mode === 'free') $('cue').replaceChildren(el('span', { textContent: game.sheetOn ? '彈下第一個音就開始，點譜可以換位置' : '彈下第一個音就開始' }));
     navigator.wakeLock?.request('screen').then((l) => { wakeLock = l; }, () => {});
     requestAnimationFrame(frame);
   }
 
   /** 節拍器一下；選「答答答答」時第一拍跟其他拍一樣 */
   const tick = (perfTime, level) => Sound.click(perfTime, prefs.accent ? level : Math.min(level, 1));
+
+  /** 這個小節的一拍（複拍子是附點音符）有幾秒 */
+  const pulseAt = (bar) => ((bar.tEnd - bar.t) / bar.len) * C.beatUnit(bar.num, bar.den);
+  const barOf = (g, ev) => g.piece.bars.find((x) => x.idx === ev.m) || g.piece.bars[0];
 
   function clickLevel(bar, at) {
     if (at < 0.01) return 2;
@@ -301,14 +325,15 @@
     const { bar } = g.waiting;
     const beats = Math.max(1, Math.round((bar.num * 4) / bar.den / C.beatUnit(bar.num, bar.den)));
     g.waiting.dots = Array.from({ length: beats }, () => el('i'));
-    $('cue').replaceChildren(el('span', { className: 'wait' }, el('div', { className: prefs.accent ? 'beats accent' : 'beats' }, ...g.waiting.dots), '彈下第一個音就開始'));
+    $('cue').replaceChildren(el('span', { className: 'wait' }, el('div', { className: prefs.accent && g.mode === 'timed' ? 'beats accent' : 'beats' }, ...g.waiting.dots), g.metro && g.sheetOn ? '彈下第一個音就開始，點譜可以換位置' : '彈下第一個音就開始'));
   }
   function tickWaiting(g, now) {
     const w = g.waiting;
     const step = w.step * 1000;
     while (w.grid + w.n * step < now + 120) {
       const at = w.grid + w.n * step;
-      if (prefs.metronome && at > now - 50) w.queue.push({ at, node: tick(at, clickLevel(w.bar, ((w.n % w.bar.num) * 4) / w.bar.den)) });
+      const level = clickLevel(w.bar, ((w.n % w.bar.num) * 4) / w.bar.den);
+      if ((g.metro || prefs.metronome) && at > now - 50) w.queue.push({ at, node: tick(at, g.metro ? 1 : level) });
       w.n++;
     }
     w.queue = w.queue.filter((q) => q.at > now - 200);
@@ -318,7 +343,9 @@
   }
   function begin(g, time) {
     const w = g.waiting;
-    const at = g.piece.events[0].t;
+    // 跟節拍器的自由彈：時間 0 就是某一下拍點，跟譜上的位置無關
+    const first = g.piece.events[g.startEv];
+    const at = g.metro ? C.beatPhase(barOf(g, first), first.beat) * w.step : first.t;
     const { start: zero, snapped } = C.alignStart({ press: (time - prefs.offset) / 1000, grid: w.grid / 1000, step: w.step, at });
     g.t0 = zero * 1000;
     let after = time + 30; // 這之前的拍點已經響過，不重複打
@@ -326,6 +353,7 @@
       if (snapped) after = Math.max(after, q.at + 30);
       else if (q.at > performance.now()) q.node?.disconnect();
     }
+    if (g.metro) for (g.beats = [0]; g.t0 + (g.beats.at(-1) + w.step) * 1000 <= after;) g.beats.push(g.beats.at(-1) + w.step);
     const next = g.clicks.findIndex((c) => g.t0 + c.t * 1000 > after);
     g.click = next < 0 ? g.clicks.length : next;
     g.ghostAt = Math.max(0, g.piece.ghost.findIndex((n) => n.t > at - 0.05));
@@ -335,8 +363,19 @@
     $('finishBtn').hidden = false;
   }
 
+  /** 自由彈的節拍器：從上一下往後排，速度跟著現在彈到的小節 */
+  function pulseClicks(g, t) {
+    const step = pulseAt(barOf(g, g.piece.events[Math.max(0, g.judge.pos)]));
+    while (g.beats.at(-1) + step < t + 0.15) {
+      const b = g.beats.at(-1) + step;
+      g.beats.push(b);
+      if (b > t - 0.05) tick(g.t0 + b * 1000, 1);
+    }
+  }
+
   function stop() {
     game = null;
+    reader = null;
     Sound.silence();
     wakeLock?.release().catch(() => {});
     wakeLock = null;
@@ -349,7 +388,7 @@
     if (!g) return;
     requestAnimationFrame(frame);
     if (g.paused) return;
-    if (prefs.metronome && prefs.volume && g.mode === 'timed' && !g.muted && !Sound.alive(now)) {
+    if ((g.metro || (g.mode === 'timed' && prefs.metronome)) && prefs.volume && !g.muted && !Sound.alive(now)) {
       g.muted = true;
       toast('節拍器的聲音被系統中斷了，點一下畫面恢復。', 6000);
     }
@@ -358,7 +397,7 @@
     let expected = null;
     if (g.waiting) {
       tickWaiting(g, now);
-      [expected] = g.piece.events;
+      expected = g.piece.events[g.startEv];
       g.head = expected.t;
       if (g.sheetOn) moveCursor(g, expected);
     } else if (g.mode === 'timed') {
@@ -383,6 +422,7 @@
       if (t > g.piece.noteEnd + 0.9) { finish(); return; }
       if (g.sheetOn) moveCursor(g, g.piece.events[Math.max(0, g.piece.events.findLastIndex((e) => e.t <= t + 0.03))]);
     } else {
+      if (g.metro) pulseClicks(g, songTime(g, now));
       expected = nextEvent(g);
       const base = g.judge.pos >= 0 ? g.piece.events[g.judge.pos].t : 0;
       const goal = expected ? expected.t : g.piece.noteEnd;
@@ -405,6 +445,7 @@
   function nextEvent(g) {
     const evs = g.piece.events;
     const s = g.judge.pos;
+    if (g.judge.jump >= 0) return evs[g.judge.jump];
     if (s < 0) return evs[0];
     if (evs[s].notes.some((n) => !stage.state.has(n.id)) && performance.now() - g.lastNote < 900) return evs[s];
     return evs[s + 1] || null;
@@ -490,6 +531,50 @@
   function breakCombo(g) { g.combo = 0; stage.combo = 0; }
   function addCombo(g) { g.combo++; stage.combo = g.combo; stage.comboAt = performance.now(); }
 
+  /** 自由彈跟節拍器：只看離拍點多遠，重彈也一樣 */
+  function beatVerdict(g, r, ev, t) {
+    if (g.beats.length < 2) return ['PERFECT', ''];
+    const phase = C.beatPhase(barOf(g, ev), ev.beat);
+    let d = C.offBeat(g.beats, phase, t);
+    if (phase && r.jumpedBack) { const down = C.offBeat(g.beats, 0, t); if (Math.abs(down.e) < Math.abs(d.e)) d = down; }
+    const verdict = C.judge(d.e, Math.max(1, d.step / 0.6));
+    return [verdict, verdict === 'PERFECT' ? '' : d.e > 0 ? '晚' : '早'];
+  }
+
+  /** 自由彈點譜：找最近的音，從那裡開始彈 */
+  function pick(e) {
+    const g = game;
+    if (!g?.sheetOn || g.mode !== 'free' || g.paused) return;
+    const host = $('sheet').getBoundingClientRect();
+    const x = e.clientX - host.left;
+    const y = e.clientY - host.top;
+    const gap = (l) => Math.max(l.top - y, y - l.bottom, 0);
+    const line = sheet.lines.reduce((a, b) => (gap(b) < gap(a) ? b : a));
+    const evs = g.piece.events;
+    const now = Math.max(0, g.judge.pos);
+    let hit = null;
+    for (const ev of evs) {
+      const at = ev.notes.map((n) => sheet.where(n)).find(Boolean);
+      if (!at || at.top !== line.top) continue;
+      const d = Math.abs(at.x - x);
+      // 反覆記號會讓同一個位置出現兩次，選離現在近的那次
+      if (!hit || d < hit.d - 1 || (d < hit.d + 1 && Math.abs(ev.i - now) < Math.abs(hit.ev.i - now))) hit = { ev, d };
+    }
+    if (!hit) return;
+    const { ev } = hit;
+    if (g.started) {
+      g.judge.seek(ev.i);
+      g.seeks.push([Math.round(songTime(g, performance.now()) * 1000), ev.i]);
+      stage.rewind(ev.i);
+      for (const x of evs.slice(ev.i)) for (const n of x.notes) sheet.mark(n, null);
+      breakCombo(g);
+    } else {
+      g.startEv = ev.i;
+      g.judge.seek(ev.i);
+    }
+    Object.assign(g, { trail: [], lastNote: performance.now(), head: ev.t, cursorEv: null, system: null, scrollLine: undefined, firstLine: undefined });
+  }
+
   /** 自由彈的即時判定：用最近幾個音推算當下速度，再看這個音早了還是晚了 */
   function freeVerdict(g, ev, t) {
     const last = g.trail.at(-1);
@@ -517,7 +602,7 @@
     if (!g || g.paused || (g.demo && e.source !== 'bot')) return;
     if (e.type === 'off') { stage.release(e.midi); return; }
     if (g.waiting && e.type === 'on') {
-      if (!g.piece.events[0].pitches.has(e.midi)) { stage.press(e.midi, 'bad'); return; }
+      if (!g.piece.events[g.startEv].pitches.has(e.midi)) { stage.press(e.midi, 'bad'); return; }
       begin(g, e.time);
     }
     if (g.waiting) return;
@@ -531,12 +616,12 @@
       if (r.type === 'hit') r.sub = r.judge === 'PERFECT' ? '' : r.dt > 0 ? '晚' : '早';
     } else {
       if (!g.started) {
-        if (!g.piece.events[0].pitches.has(e.midi)) { stage.press(e.midi, 'bad'); return; }
+        if (!g.piece.events[g.startEv].pitches.has(e.midi)) { stage.press(e.midi, 'bad'); return; }
         g.started = true;
         g.t0 = e.time;
         $('cue').replaceChildren();
       }
-      const t = songTime(g, e.time);
+      const t = songTime(g, e.time) - (g.metro ? prefs.offset / 1000 : 0);
       g.log.push([Math.round(t * 1000), e.midi, e.vel]);
       r = g.judge.noteOn(e.midi, t, e.vel);
       const evs = g.piece.events;
@@ -552,14 +637,26 @@
         if (g.sheetOn) sheet.mark(note, 'hit');
       }
       if (!r.jumpedBack && r.type === 'hit' && r.prev >= 0) {
-        for (const ev of evs.slice(r.prev, r.ev)) for (const n of ev.notes) if (!stage.state.has(n.id)) {
-          stage.miss(n);
-          g.bad++;
-          breakCombo(g);
-          if (g.sheetOn) sheet.mark(n, 'miss');
+        const skipped = evs.slice(r.prev, r.ev).flatMap((ev) => ev.notes).filter((n) => !stage.state.has(n.id));
+        if (skipped.length) {
+          // 剛退回時位置可能先認錯、清掉不該清的標色；用整條路徑核對，彈過的補回來，真的沒彈才算漏
+          const { hits } = g.judge.result();
+          for (const ev of evs.slice(Math.max(0, r.ev - 16), r.ev)) for (const n of ev.notes) if (!stage.state.has(n.id) && hits.has(n.id)) {
+            stage.state.set(n.id, 'hit');
+            if (g.sheetOn) sheet.mark(n, 'hit');
+          }
+          for (const n of skipped) if (!hits.has(n.id)) {
+            stage.miss(n);
+            g.bad++;
+            breakCombo(g);
+            if (g.sheetOn) sheet.mark(n, 'miss');
+          }
         }
       }
-      if (r.type === 'hit') r.judge = freeVerdict(g, evs[r.ev], t);
+      if (r.type === 'hit') {
+        if (g.metro) [r.judge, r.sub] = beatVerdict(g, r, evs[r.ev], t);
+        else r.judge = freeVerdict(g, evs[r.ev], t);
+      }
     }
     g.lastNote = performance.now();
     if (r.type === 'hit') {
@@ -620,15 +717,112 @@
       if (Midi.status !== 'ready') openMidi();
       return;
     }
-    const report = C.analyze(g.piece, g.judge.result());
+    const report = C.analyze(g.piece, { ...g.judge.result(), beats: g.metro ? g.beats : null });
     showResult(g, report);
+  }
+
+  // ───────── 看譜：不接琴、不評分，整頁翻 ─────────
+  async function startRead() {
+    if (!current.xml) { toast('MIDI 檔裡沒有五線譜，不能用看譜模式。'); return; }
+    if (game || reader) stop();
+    $('toast').classList.remove('show');
+    show('play');
+    $('play').classList.remove('nokeys', 'pick');
+    $('play').classList.add('sheet', 'read');
+    $('hudTitle').textContent = current.title;
+    try { await sheet.load(current.xml, prefs.zoom / 100); }
+    catch (e) { console.error(e); toast('這份譜畫不出五線譜。'); goHome(); return; }
+    reader = { pages: [], page: 0, measure: section.from, next: 0, beat: 0 };
+    paginate(section.from);
+    readMetro();
+    navigator.wakeLock?.request('screen').then((l) => { wakeLock = l; }, () => {});
+    requestAnimationFrame(readFrame);
+    if (reader.pages.length > 1) toast('點畫面換下一頁，點左邊回上一頁。', 3000);
+  }
+
+  /** 照畫面高度分頁，每頁都是完整的幾行；measure＝要停在哪一小節那頁 */
+  function paginate(measure) {
+    const { lines, lineOf } = sheet;
+    const { measures } = current.score;
+    const row = (i) => lines.findIndex((l) => l.top === lineOf[measures[i].written]);
+    const rows = [];
+    for (let i = section.from; i <= section.to; i++) rows.push(row(i));
+    const room = $('sheetBox').clientHeight - LINE_ABOVE - LINE_BELOW;
+    const end = Math.max(...rows);
+    reader.pages = [];
+    for (let a = Math.min(...rows); a <= end;) {
+      let b = a;
+      while (b < end && lines[b + 1].bottom - lines[a].top <= room) b++;
+      reader.pages.push({ a, b, measure: section.from + rows.findIndex((r) => r >= a && r <= b) });
+      a = b + 1;
+    }
+    const at = rows[measure - section.from];
+    showPage(Math.max(0, reader.pages.findIndex((p) => at >= p.a && at <= p.b)));
+  }
+
+  function showPage(i) {
+    const { pages } = reader;
+    if (i < 0) return;
+    if (i >= pages.length) { toast('最後一頁了。', 1500); return; }
+    const { a, b, measure } = pages[i];
+    const { lines } = sheet;
+    Object.assign(reader, { page: i, measure });
+    // 只露出這一頁的行，上下頁的譜不要露半截
+    const top = lines[a].top - LINE_ABOVE;
+    const cut = b < lines.length - 1 ? `${$('sheet').offsetHeight - (lines[b + 1].top - 34)}px` : '-100px';
+    $('sheet').style.clipPath = `inset(${a ? `${top + 16}px` : '-100px'} 0 ${cut} 0)`;
+    $('sheetBox').scrollTop = a ? $('sheet').offsetTop + top : 0;
+    $('hudBar').textContent = `第 ${i + 1}／${pages.length} 頁`;
+    $('progress').style.transform = `scaleX(${(i + 1) / pages.length})`;
+  }
+
+  function readTap(e) {
+    const box = $('sheetBox').getBoundingClientRect();
+    showPage(reader.page + (e.clientX - box.left < box.width * 0.3 ? -1 : 1));
+  }
+  /** 藍牙翻頁踏板送的是方向鍵或 PageUp、PageDown */
+  function readKey(e) {
+    if (e.code === 'Escape') { goHome(); return; }
+    if (e.target.tagName === 'BUTTON' && (e.code === 'Space' || e.code === 'Enter')) return;
+    const by = { ArrowRight: 1, ArrowDown: 1, PageDown: 1, Space: 1, Enter: 1, ArrowLeft: -1, ArrowUp: -1, PageUp: -1 }[e.code];
+    if (!by) return;
+    e.preventDefault();
+    showPage(reader.page + by);
+  }
+
+  /** 節拍器每次打開都從第一拍重新數 */
+  function readMetro() {
+    $('readMetro').setAttribute('aria-pressed', prefs.readMetro);
+    Object.assign(reader, { next: performance.now() + 400, beat: 0, muted: false });
+  }
+  function readFrame(now) {
+    const r = reader;
+    if (!r) return;
+    requestAnimationFrame(readFrame);
+    if (!prefs.readMetro) return;
+    if (prefs.volume && !r.muted && !Sound.alive(now)) {
+      r.muted = true;
+      toast('節拍器的聲音被系統中斷了，點一下畫面恢復。', 6000);
+    }
+    if (r.next < now - 200) Object.assign(r, { next: now + 100, beat: 0 }); // 切出去再回來
+    while (r.next < now + 120) {
+      if (!r.beat) {
+        // 換頁後拍號或速度不一樣，等到下一個小節頭才換
+        const m = current.score.measures[r.measure];
+        const { bpm, unit } = scoreBpm(r.measure);
+        Object.assign(r, { step: 60000 / (bpm * ratio()), count: Math.max(1, Math.round(m.nominal / unit)) });
+      }
+      tick(r.next, r.beat ? 1 : 2);
+      r.next += r.step;
+      r.beat = (r.beat + 1) % r.count;
+    }
   }
 
   // ───────── 成績 ─────────
   function showResult(g, r) {
     const prev = best(g.song);
     const row = {
-      at: Date.now(), total: r.total, grade: r.grade, axes: r.axes, mode: g.mode, speed: Math.round(g.speed * 100), bpm: g.mode === 'timed' ? g.bpm : null, hands: g.hands,
+      at: Date.now(), total: r.total, grade: r.grade, axes: r.axes, mode: g.mode, speed: Math.round(g.speed * 100), bpm: g.mode === 'timed' || g.metro ? g.bpm : null, hands: g.hands,
       from: g.from, to: g.to, whole: g.whole && r.complete,
     };
     if (!g.demo) {
@@ -642,7 +836,7 @@
     const hands = { both: '', R: '右手', L: '左手' }[g.hands];
     const bars = g.piece.bars;
     $('resSong').replaceChildren(...[g.song.title, hands, g.whole ? '' : C.sectionsOf(g.score).find((p) => p.from === g.from && p.to === g.to)?.name || `第 ${bars[0].label}–${bars.at(-1).label} 小節`,
-      g.mode === 'timed' ? `BPM ${g.bpm}` : `自由彈，平均 BPM ${Math.round(r.bpm / g.unit)}`].filter(Boolean).map((t) => el('span', { textContent: t })));
+      g.mode === 'timed' ? `BPM ${g.bpm}` : g.metro ? `自由彈，節拍器 BPM ${g.bpm}` : `自由彈，平均 BPM ${Math.round(r.bpm / g.unit)}`].filter(Boolean).map((t) => el('span', { textContent: t })));
     const grade = $('grade');
     grade.textContent = r.grade;
     grade.dataset.g = r.grade;
@@ -669,7 +863,7 @@
     drawBars(r);
 
     const bias = $('biasNote');
-    bias.hidden = !(g.mode === 'timed' && !g.demo && Math.abs(r.bias) >= 25 && r.hits >= 12);
+    bias.hidden = !((g.mode === 'timed' || g.metro) && !g.demo && Math.abs(r.bias) >= 25 && r.hits >= 12);
     if (!bias.hidden) {
       const btn = el('button', { className: 'text-btn', type: 'button', textContent: '套用補償', onclick: () => {
         prefs.offset = Math.max(-50, Math.min(250, prefs.offset + r.bias));
@@ -805,7 +999,7 @@
     const { g, r } = lastReport;
     const data = {
       song: g.song.title, mode: g.mode, speed: g.speed, bpm: g.bpm, hands: g.hands, from: g.from, to: g.to, offset: prefs.offset,
-      notes: g.log, pedal: g.pedal, total: r.total, grade: r.grade, axes: r.axes, counts: r.counts, bias: r.bias,
+      beats: g.metro ? g.beats.map((b) => Math.round(b * 1000)) : undefined, seeks: g.seeks, notes: g.log, pedal: g.pedal, total: r.total, grade: r.grade, axes: r.axes, counts: r.counts, bias: r.bias,
     };
     const url = URL.createObjectURL(new Blob([JSON.stringify(data)], { type: 'application/json' }));
     el('a', { href: url, download: `${g.song.title}-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, '')}.json` }).click();
@@ -908,7 +1102,8 @@
   for (const v of volumes) v.addEventListener('input', () => { prefs.volume = Number(v.value); savePrefs(); drawMetro(); preview(); });
   for (const r of document.querySelectorAll('input[name="accent"]')) r.addEventListener('change', () => { prefs.accent = r.value === 'on'; savePrefs(); previewBar(); });
   $('tone').addEventListener('change', (e) => { prefs.tone = e.target.value; savePrefs(); drawMetro(); preview(); });
-  for (const k of ['metronome', 'accompany']) $(k).addEventListener('change', (e) => { prefs[k] = e.target.checked; savePrefs(); });
+  $('accompany').addEventListener('change', (e) => { prefs.accompany = e.target.checked; savePrefs(); });
+  $('metronome').addEventListener('change', (e) => { prefs[METRO[prefs.mode]] = e.target.checked; savePrefs(); refreshSetup(); });
   $('repeats').addEventListener('change', (e) => {
     prefs.repeats = e.target.checked;
     songs = songs.map((s) => parseSong(s));
@@ -947,6 +1142,7 @@
     start({ tempo: Math.max(0.4, lastReport.g.tempo * 0.8) });
   });
   document.addEventListener('keydown', (e) => {
+    if (screen() === 'play' && reader) { readKey(e); return; }
     if (screen() !== 'play' || (e.code !== 'Escape' && e.code !== 'Space')) return;
     if (e.target.tagName === 'BUTTON' && e.code === 'Space') return;
     e.preventDefault();
@@ -959,6 +1155,7 @@
   for (const b of document.querySelectorAll('[data-close]')) b.addEventListener('click', () => b.closest('dialog').close());
 
   const drawSettings = () => {
+    $('piano').checked = prefs.piano;
     $('offset').value = prefs.offset;
     $('offsetOut').textContent = `${prefs.offset} 毫秒`;
     $('zoom').value = prefs.zoom;
@@ -966,12 +1163,16 @@
     for (const r of document.querySelectorAll('input[name="labels"]')) r.checked = r.value === prefs.labels;
   };
   $('openSettings').addEventListener('click', () => { drawSettings(); $('settings').showModal(); });
+  $('piano').addEventListener('change', (e) => { prefs.piano = e.target.checked; savePrefs(); });
+  $('sheetBox').addEventListener('click', (e) => { if (reader) readTap(e); else pick(e); });
+  $('readExit').addEventListener('click', goHome);
+  $('readMetro').addEventListener('click', () => { prefs.readMetro = !prefs.readMetro; savePrefs(); Sound.unlock(); readMetro(); });
   $('offset').addEventListener('input', (e) => { prefs.offset = Number(e.target.value); savePrefs(); drawSettings(); });
   $('zoom').addEventListener('input', (e) => { prefs.zoom = Number(e.target.value); savePrefs(); drawSettings(); });
   for (const r of document.querySelectorAll('input[name="labels"]')) r.addEventListener('change', () => { prefs.labels = r.value; savePrefs(); });
 
   // 聲音被系統中斷（換藍牙輸出、來電）後，點畫面任何地方都能救回來
-  for (const type of ['pointerup', 'touchend']) addEventListener(type, () => { if (Sound.ctx && !Sound.alive()) { Sound.unlock(); if (game) game.muted = false; } }, true);
+  for (const type of ['pointerup', 'touchend']) addEventListener(type, () => { if (Sound.ctx && !Sound.alive()) { Sound.unlock(); if (game) game.muted = false; if (reader) reader.muted = false; } }, true);
 
   let dragDepth = 0;
   addEventListener('dragenter', (e) => { if (screen() === 'home' && e.dataTransfer?.types.includes('Files')) { dragDepth++; document.body.classList.add('drop'); } });
@@ -987,10 +1188,10 @@
   let resizeTimer;
   addEventListener('resize', () => {
     clearTimeout(resizeTimer);
-    resizeTimer = setTimeout(() => { if (game?.sheetOn) { sheet.render(prefs.zoom / 100); fitSheet(); Object.assign(game, { cursorEv: null, system: null, scrollLine: undefined, firstLine: undefined }); } }, 200);
+    resizeTimer = setTimeout(() => { if (game?.sheetOn) { sheet.render(prefs.zoom / 100); fitSheet(); Object.assign(game, { cursorEv: null, system: null, scrollLine: undefined, firstLine: undefined }); } else if (reader) { sheet.render(prefs.zoom / 100); paginate(reader.measure); } }, 200);
   });
 
-  globalThis.PQ = { start, setBpm, get game() { return game; }, get report() { return lastReport?.r; }, prefs, section, records, importFiles };
+  globalThis.PQ = { start, setBpm, get game() { return game; }, get reader() { return reader; }, get report() { return lastReport?.r; }, prefs, section, records, importFiles };
   drawMidi();
   drawMetro();
   loadLibrary();

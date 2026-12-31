@@ -684,8 +684,19 @@
       this.state = -1;
       this.pos = -1;
       this.doubt = 0;
+      this.jump = -1;
+      this.seeks = new Set();
+    }
+    /** 使用者指定從第 ev 個 event 開始彈；下一個音就從那裡接 */
+    seek(ev) {
+      this.jump = ev;
+      this.pos = ev - 1;
+      this.doubt = 0;
     }
     noteOn(midi, t, vel) {
+      const { jump } = this;
+      this.jump = -1;
+      if (jump >= 0) this.seeks.add(this.played.length);
       const { n, cost, mask, piece } = this;
       const first = !this.played.length;
       const gap = first ? 0 : t - this.played[this.played.length - 1].t;
@@ -710,7 +721,11 @@
         let from = -1;
         let type = ENTER;
         const take = (v, k, h) => { if (v < c) { c = v; from = k; type = h; } };
-        if (first) {
+        if (jump >= 0) {
+          const k = first ? -1 : gBest;
+          if (bit) take(Math.min(8, Math.abs(j - jump) * COST.skip), k, ENTER);
+          else if (j === jump) take(COST.wrong, k, ENTER);
+        } else if (first) {
           if (bit) take(cost[j], -1, ENTER);
           else if (j === 0) take(COST.wrong, -1, ENTER);
         } else {
@@ -744,7 +759,7 @@
       this.played.push({ midi, t, vel });
       this.state = best;
 
-      const prev = this.pos;
+      const prev = jump >= 0 ? -1 : this.pos;
       const ev = piece.events[best];
       const need = best < prev && prev - best <= NEAR ? CONFIRM.near : CONFIRM.far;
       if (prev >= 0 && Math.abs(best - prev) > REACH && ++this.doubt < need) {
@@ -808,8 +823,9 @@
         const p = this.played[t];
         const ev = this.piece.events[s];
         let v = visits[visits.length - 1];
+        const seek = this.seeks.has(t);
         if (!v || how !== STAY) {
-          v = { ev: s, got: new Map(), restart: !!v && s < v.ev, restrike: how === RESTRIKE };
+          v = { ev: s, got: new Map(), seek, restart: !seek && !!v && s < v.ev, restrike: how === RESTRIKE };
           visits.push(v);
         }
         const k = ev.pitches.get(p.midi);
@@ -854,6 +870,27 @@
     return 100 * clamp(1 - 2.2 * (1 - f1));
   };
 
+  /** 拍號的一拍當 1，這個位置落在拍子裡的哪裡（0＝正拍、0.5＝後半拍）；弱起小節從缺的那幾拍之後算 */
+  function beatPhase(bar, beat) {
+    const skip = bar.idx === 0 ? Math.max(0, bar.nominal - bar.len) : 0;
+    const p = ((beat - bar.beat + skip) / beatUnit(bar.num, bar.den)) % 1;
+    return p > 0.999 ? 0 : p;
+  }
+
+  /** t 離最近一個「拍子裡 phase 位置」差幾秒（正＝晚）。beats 是節拍器每一下的時間，由小到大 */
+  function offBeat(beats, phase, t) {
+    let lo = 0;
+    let hi = beats.length - 1;
+    while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (beats[mid] <= t) lo = mid; else hi = mid - 1; }
+    const i = Math.min(lo, beats.length - 2);
+    const step = beats[i + 1] - beats[i];
+    const x = (t - beats[i]) / step - phase;
+    return { e: (x - Math.round(x)) * step, step };
+  }
+
+  /** 同一個和弦隔拍補彈時，只看最後那一次按下的時間 */
+  const lastTry = (times, step) => { const end = Math.max(...times); return times.filter((t) => end - t < step * 0.4); };
+
   function analyze(piece, result, { offset = 0 } = {}) {
     const { events } = piece;
     const { hits, extras, mode } = result;
@@ -862,13 +899,21 @@
     // 這次實際彈到的範圍
     let lo = 0;
     let hi = events.length - 1;
+    const parts = []; // 自由彈可以點譜換位置：每次換位置是一段，段與段之間沒彈到的不算漏
     if (free) {
-      const seen = (result.visits || []).filter((v) => v.got.size).map((v) => v.ev);
-      if (!seen.length) hi = -1;
-      else { lo = Math.min(...seen); hi = Math.max(...seen); }
+      let part = null;
+      for (const v of result.visits || []) {
+        if (v.seek) part = null;
+        if (!v.got.size) continue;
+        if (!part) parts.push(part = [v.ev, v.ev]);
+        part[0] = Math.min(part[0], v.ev);
+        part[1] = Math.max(part[1], v.ev);
+      }
+      if (!parts.length) hi = -1;
+      else { lo = Math.min(...parts.map((p) => p[0])); hi = Math.max(...parts.map((p) => p[1])); }
     } else hi = Math.min(hi, result.reached);
-    const range = events.slice(lo, hi + 1);
-    const complete = range.length > 0 && lo <= 1 && hi >= events.length - 2;
+    const range = events.slice(lo, hi + 1).filter((e) => !free || parts.some(([a, b]) => e.i >= a && e.i <= b));
+    const complete = range.length > 0 && range.length === hi - lo + 1 && lo <= 1 && hi >= events.length - 2;
     const notes = range.flatMap((e) => e.notes);
     const got = notes.filter((n) => hits.has(n.id));
     const missCount = notes.length - got.length;
@@ -885,18 +930,43 @@
       const b = piece.bars.find((x) => x.idx === ev.m) || piece.bars[0];
       return Math.max(0.2, (b.tEnd - b.t) / b.len);
     };
+    // 自由彈開節拍器：不管彈到哪裡，只看有沒有落在拍點上；接在拍點上的重彈和停頓都不扣分
+    const beats = free && result.beats?.length > 1 ? result.beats : null;
+    const onGrid = new Map();
+    if (beats) {
+      for (const [vi, v] of result.visits.entries()) {
+        if (!v.got.size) continue;
+        const ev = events[v.ev];
+        const phase = beatPhase(piece.bars.find((b) => b.idx === ev.m) || piece.bars[0], ev.beat);
+        const all = [...v.got.values()].map((p) => p.t);
+        const y = median(lastTry(all, offBeat(beats, 0, all[0]).step));
+        let at = offBeat(beats, phase, y);
+        // 後半拍的音重彈時，從正拍進來也可以
+        if (phase && (v.restart || v.restrike)) { const down = offBeat(beats, 0, y); if (Math.abs(down.e) < Math.abs(at.e)) at = down; }
+        onGrid.set(vi, { ...at, y });
+      }
+      const all = [...onGrid.values()];
+      const room = all.length ? Math.min(0.15, median(all.map((p) => p.step)) / 4) : 0;
+      bias = all.length ? median(all.map((p) => p.e)) : 0;
+      const fix = clamp(bias, -room, room);
+      for (const p of all) { p.e -= fix; p.ok = Math.abs(p.e) <= Math.max(0.12, 0.2 * p.step); }
+    }
     if (free) {
       let line = [];
       let prev = null;
+      let moved = false;
       const raw = [];
       for (const [vi, v] of (result.visits || []).entries()) {
-        if (v.restart) restarts += 1;
+        const grid = onGrid.get(vi);
+        if (grid?.ok) { /* 接在拍點上，不算 */ } else if (v.restart) restarts += 1;
         else if (v.restrike) restarts += 0.4;
-        if (!v.got.size) continue;
-        const pt = { ev: events[v.ev], vi, x: events[v.ev].t, y: median([...v.got.values()].map((p) => p.t)) };
-        if (prev && (v.ev <= prev.ev.i || v.ev > prev.ev.i + MAX_SKIP + 1)) { raw.push(line); line = []; }
+        if (!v.got.size) { moved ||= v.seek; continue; }
+        const pt = { ev: events[v.ev], vi, x: events[v.ev].t, y: grid?.y ?? median([...v.got.values()].map((p) => p.t)) };
+        if (v.seek) moved = true;
+        if (prev && (moved || v.ev <= prev.ev.i || v.ev > prev.ev.i + MAX_SKIP + 1)) { raw.push(line); line = []; }
         line.push(pt);
         prev = pt;
+        moved = false;
       }
       raw.push(line);
       const ratios = raw.flatMap((l) => l.slice(1).map((p, i) => (p.y - l[i].y) / Math.max(0.01, p.x - l[i].x)));
@@ -909,8 +979,11 @@
             const want = (p.x - q.x) * pace;
             const held = q.ev.notes.some((n) => n.fermata);
             if (p.y - q.y > want * 1.8 + 0.35 && !held) {
-              stalls++;
-              barStalls.set(p.ev.m, (barStalls.get(p.ev.m) || 0) + 1);
+              const grid = onGrid.get(p.vi);
+              if (!grid?.ok || p.y - q.y - want > 4.5 * grid.step) { // 停超過四拍還是算停頓
+                stalls++;
+                barStalls.set(p.ev.m, (barStalls.get(p.ev.m) || 0) + 1);
+              }
               lines.push(cur);
               cur = [];
             } else if (held) { lines.push(cur); cur = []; }
@@ -920,7 +993,8 @@
         lines.push(cur);
       }
       // 每個點拿前後鄰居做區域線性迴歸，看它偏離「當下速度」多少，所以慢慢彈不會被扣分
-      for (const l of lines) l.forEach((p, i) => {
+      if (beats) for (const [vi, p] of onGrid) residual.set(result.visits[vi].ev, { e: p.e, beat: p.step });
+      else for (const l of lines) l.forEach((p, i) => {
         const near = [];
         for (let k = Math.max(0, i - 5); k <= Math.min(l.length - 1, i + 5); k++) if (k !== i) near.push([l[k].x, l[k].y, 1 - Math.abs(k - i) / 7]);
         if (near.length < 3) return;
@@ -990,7 +1064,8 @@
       if (ev.notes.length < 2 || ev.notes.some((n) => n.arp)) continue;
       const hs = ev.notes.map((n) => hits.get(n.id)).filter(Boolean);
       const last = Math.max(...hs.map((h) => h.visit));
-      const ts = hs.filter((h) => h.visit === last).map((h) => h.t);
+      let ts = hs.filter((h) => h.visit === last).map((h) => h.t);
+      if (beats && ts.length) ts = lastTry(ts, onGrid.get(last)?.step ?? 0.6);
       if (ts.length >= 2) spreads.push(Math.max(...ts) - Math.min(...ts));
     }
     axes.sync = spreads.length >= 3 ? 100 * mean(spreads.map((s) => clamp(1 - (s - 0.03) / 0.12))) * rel : null;
@@ -1073,7 +1148,7 @@
     const py = pace.reduce((s, p) => s + p[1], 0);
     const rounded = Object.fromEntries(Object.entries(axes).map(([k, v]) => [k, v === null ? null : Math.round(v)]));
     const report = {
-      mode, total: Math.floor(total * 10) / 10, grade: gradeOf(total), axes: rounded, counts, maxCombo, verdict, bars, weak,
+      mode, metro: !!beats, total: Math.floor(total * 10) / 10, grade: gradeOf(total), axes: rounded, counts, maxCombo, verdict, bars, weak,
       notes: notes.length, hits: got.length, stalls, gaps, restarts: Math.round(restarts), complete,
       fullCombo: complete && missCount === 0 && extras.length === 0 && counts.BAD === 0,
       reachedBar: range.length ? piece.bars.find((b) => b.idx === range[range.length - 1].m)?.label : null,
@@ -1111,8 +1186,8 @@
     const low = AXES.filter((a) => axes[a.key] !== null && axes[a.key] < 85).sort((a, b) => axes[a.key] - axes[b.key]);
     for (const a of low.slice(0, 2)) {
       if (a.key === 'pitch') tips.push(`漏 ${r.counts.MISS} 個音、多彈 ${r.counts.WRONG} 個音。先把音彈對，再加速度。`);
-      if (a.key === 'rhythm') tips.push('音的長短不夠準，開節拍器、邊數拍子邊彈。');
-      if (a.key === 'flow') tips.push(r.stalls + r.restarts > 0 ? `停頓 ${r.stalls} 次、退回重彈 ${r.restarts} 次。彈錯先別回頭，練習把整段彈完。` : `有 ${r.gaps} 個地方斷掉沒彈到，先降速度讓手跟得上。`);
+      if (a.key === 'rhythm') tips.push(r.metro ? '有些音沒落在拍點上，先聽幾拍，或把速度放慢再跟。' : '音的長短不夠準，開節拍器、邊數拍子邊彈。');
+      if (a.key === 'flow') tips.push(r.metro && r.stalls + r.restarts > 0 ? `有 ${r.stalls + r.restarts} 次重彈或停頓沒接回拍點，等到下一拍再進來。` : r.stalls + r.restarts > 0 ? `停頓 ${r.stalls} 次、退回重彈 ${r.restarts} 次。彈錯先別回頭，練習把整段彈完。` : `有 ${r.gaps} 個地方斷掉沒彈到，先降速度讓手跟得上。`);
       if (a.key === 'steady') tips.push('速度忽快忽慢，通常是簡單的地方衝、難的地方拖。');
       if (a.key === 'sync') tips.push('和弦或兩手沒有同時下鍵，放慢到能一起按下去為止。');
       if (a.key === 'touch') tips.push('有些音突然特別大聲或特別小聲，注意手指力道與強弱記號。');
@@ -1170,7 +1245,7 @@
   }
 
   return {
-    alignStart, sectionsOf, beatUnit, parseXml, parseMusicXml, parseMidi, loadScore, buildPiece, secondsMap, playOrder,
+    alignStart, beatPhase, offBeat, sectionsOf, beatUnit, parseXml, parseMusicXml, parseMidi, loadScore, buildPiece, secondsMap, playOrder,
     TimedJudge, Follower, analyze, gradeOf, judge, simulate, AXES, GRADES, WINDOW,
   };
 });
