@@ -181,15 +181,15 @@ select:hover { border-color: var(--cyan-dim); }
 #cue .beats i { width: 13px; height: 13px; border-radius: 50%; background: var(--border-hi); }
 #cue .beats i.on { background: var(--cyan); box-shadow: 0 0 10px var(--cyan); }
 #cue .beats.accent i.on:first-child { background: var(--orange); box-shadow: 0 0 10px var(--orange); }
-#play.sheet #cue { top: calc(66% + 3px); }
+#play.sheet #cue { top: calc(76% + 3px); }
 #play.sheet #cue span { padding: 5px 20px; }
 #play.sheet #cue .count { font-size: 28px; }
 #cue .count { font: 800 60px/1.2 var(--mono); color: var(--cyan); }
 #pauseBox { position: absolute; inset: 0; background: rgb(10 16 23 / .92); display: flex; flex-direction: column; gap: 18px; align-items: center; justify-content: center; }
 #pauseBox h2 { font-size: 30px; margin-bottom: 10px; }
-#sheetBox { position: absolute; inset: 61px 0 34%; overflow: hidden auto; background: var(--paper); scrollbar-color: #a79f8c transparent; display: none; }
+#sheetBox { position: absolute; inset: 61px 0 24%; overflow: hidden auto; background: var(--paper); scrollbar-color: #a79f8c transparent; display: none; }
 #play.sheet #sheetBox { display: block; }
-#play.sheet #stage { top: 66%; height: 34%; }
+#play.sheet #stage { top: 76%; height: 24%; }
 #sheetPaper { position: relative; padding: 0 12px 40vh; }
 #sheetCursor { position: absolute; left: 0; top: 0; width: 34px; border-radius: 4px; background: rgb(10 120 194 / .16); border-inline: 1px solid rgb(10 120 194 / .4); display: none; }
 

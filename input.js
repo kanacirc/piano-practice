@@ -33,6 +33,7 @@
       const inputs = [...this.access.inputs.values()].filter((i) => i.state !== 'disconnected' && !/through/i.test(i.name || ''));
       for (const i of inputs) i.onmidimessage = (e) => this.message(e);
       this.names = inputs.map((i) => i.name || 'MIDI 裝置');
+      Sound.stale = true; // 藍牙接上琴時，系統可能換了聲音輸出
       this.set(inputs.length ? 'ready' : 'empty');
     },
     set(s) { this.status = s; this.onstatus(); },
@@ -72,8 +73,31 @@
     ctx: null,
     voices: new Map(),
     unlock() {
-      this.ctx ??= new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' });
-      if (this.ctx.state !== 'running') this.ctx.resume();
+      // 換過輸出或卡住的 AudioContext 有時叫不醒，重開一個；只有使用者點擊當下新開的才出得了聲
+      if (this.ctx && (this.stale || this.ctx.state === 'closed') && navigator.userActivation?.isActive !== false) {
+        this.ctx.close().catch(() => {});
+        this.ctx = null;
+        this.noise = null;
+        this.voices.clear();
+      }
+      if (!this.ctx) {
+        // iPad 開靜音時，預設連網頁的聲音都會關掉；playback 不受影響
+        try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch { /* 舊版沒有 */ }
+        this.ctx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' });
+        this.stale = false;
+        this.seen = null;
+      }
+      if (this.ctx.state !== 'running') this.ctx.resume().catch(() => {});
+    },
+    /** 聲音是不是真的在跑：被系統中斷時 state 不是 running，或時鐘停住不走 */
+    alive(now = performance.now()) {
+      const { ctx } = this;
+      if (!ctx) return false;
+      if (ctx.state !== 'running') ctx.resume().catch(() => {});
+      if (!this.seen || this.seen.ctx !== ctx.currentTime) this.seen = { ctx: ctx.currentTime, at: now };
+      const ok = now - this.seen.at < 800;
+      if (!ok) this.stale = true;
+      return ok;
     },
     /** perfTime 是 performance.now() 的時間軸 */
     at(perfTime) { return Math.max(this.ctx.currentTime, this.ctx.currentTime + (perfTime - performance.now()) / 1000); },

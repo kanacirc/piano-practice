@@ -396,6 +396,7 @@
     }
     index() {
       this.notes.clear();
+      const rows = new Map();
       const unit = 10 * this.zoom;
       const base = this.host.getBoundingClientRect();
       this.osmd.GraphicSheet.MeasureList.forEach((staves, written) => {
@@ -405,6 +406,7 @@
           if (!lines?.length) continue;
           const top = lines[0].PositionAndShape.AbsolutePosition.y * unit;
           const bottom = (lines[lines.length - 1].PositionAndShape.AbsolutePosition.y + 4) * unit;
+          rows.set(top, bottom);
           for (const se of gm.staffEntries) for (const ve of se.graphicalVoiceEntries) for (const gn of ve.notes) {
             const src = gn.sourceNote;
             if (!src || src.isRest() || src.IsGraceNote) continue;
@@ -418,6 +420,7 @@
           }
         }
       });
+      this.lines = [...rows].map(([top, bottom]) => ({ top, bottom })).sort((a, b) => a.top - b.top);
     }
     paint(key, status) {
       const hit = this.notes.get(key);

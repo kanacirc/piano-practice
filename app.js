@@ -257,7 +257,7 @@
     $('cue').replaceChildren();
     stage.setPiece(piece, { labels: prefs.labels, lanes });
     if (!lanes) {
-      try { await sheet.load(current.xml, prefs.zoom / 100); }
+      try { await sheet.load(current.xml, prefs.zoom / 100); fitSheet(); }
       catch (e) { console.error(e); toast('這份譜畫不出五線譜，改用落下音符。'); $('play').classList.remove('sheet'); stage.setPiece(piece, { labels: prefs.labels }); }
       $('sheetBox').scrollTop = 0;
     }
@@ -349,6 +349,10 @@
     if (!g) return;
     requestAnimationFrame(frame);
     if (g.paused) return;
+    if (prefs.metronome && prefs.volume && g.mode === 'timed' && !g.muted && !Sound.alive(now)) {
+      g.muted = true;
+      toast('節拍器的聲音被系統中斷了，點一下畫面恢復。', 6000);
+    }
     const dt = Math.min(0.05, (now - (g.prev || now)) / 1000);
     g.prev = now;
     let expected = null;
@@ -380,13 +384,13 @@
       if (g.sheetOn) moveCursor(g, g.piece.events[Math.max(0, g.piece.events.findLastIndex((e) => e.t <= t + 0.03))]);
     } else {
       expected = nextEvent(g);
-      const base = g.judge.state >= 0 ? g.piece.events[g.judge.state].t : 0;
+      const base = g.judge.pos >= 0 ? g.piece.events[g.judge.pos].t : 0;
       const goal = expected ? expected.t : g.piece.noteEnd;
       if (g.head < base || g.head > goal) g.head += ((g.head < base ? base : goal) - g.head) * Math.min(1, dt * 14);
       else if (g.started) g.head = Math.min(goal, g.head + dt / (g.pace || 1));
       if (g.sheetOn && expected) moveCursor(g, expected);
       const idle = now - g.lastNote;
-      if (g.started && ((g.judge.finished && idle > 1600) || (g.judge.state === g.piece.events.length - 1 && idle > 3500))) { finish(); return; }
+      if (g.started && ((g.judge.finished && idle > 1600) || (g.judge.pos === g.piece.events.length - 1 && idle > 3500))) { finish(); return; }
     }
     stage.draw(g.head, now, expected);
     const total = Math.max(0.1, g.piece.noteEnd);
@@ -400,11 +404,15 @@
 
   function nextEvent(g) {
     const evs = g.piece.events;
-    const s = g.judge.state;
+    const s = g.judge.pos;
     if (s < 0) return evs[0];
     if (evs[s].notes.some((n) => !stage.state.has(n.id)) && performance.now() - g.lastNote < 900) return evs[s];
     return evs[s + 1] || null;
   }
+
+  const LINE_ABOVE = 50; // 五線譜上方留給速度、段落記號和指法
+  const LINE_BELOW = 26;
+  const MIN_ZOOM = 0.6;
 
   function moveCursor(g, ev) {
     if (g.cursorEv === ev) return;
@@ -417,9 +425,38 @@
     Object.assign(cur.style, { display: 'block', height: `${at.bottom - at.top + 30}px`, transform: `translate(${ox + at.x - 17}px, ${oy + at.top - 15}px)` });
     if (g.system !== at.top) {
       g.system = at.top;
-      const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
-      const y = oy + at.top - 50;
-      $('sheetBox').scrollTo({ top: y < 60 ? 0 : y, behavior: calm ? 'auto' : 'smooth' });
+      scrollToLine(g, at, oy);
+    }
+  }
+
+  /** 正在彈的那行放在畫面第二行，上一行留著看得到；一次只捲一行。退回去時，那行還看得到就不捲。 */
+  function scrollToLine(g, at, oy) {
+    const box = $('sheetBox');
+    const tops = sheet.lines.map((l) => l.top);
+    const i = tops.indexOf(at.top);
+    g.firstLine = Math.min(g.firstLine ?? i, i);
+    const line = Math.max(g.firstLine, i - 1);
+    const goal = (k) => { const y = oy + tops[k] - LINE_ABOVE; return y < 60 ? 0 : y; };
+    const back = g.scrollLine !== undefined && i < g.scrollLine + 1;
+    if (back && i >= g.scrollLine) return;
+    g.scrollLine = line;
+    // 譜太大、兩行放不下時，至少讓正在彈的那行完整
+    const y = Math.max(goal(line), Math.min(goal(i), oy + at.bottom + LINE_BELOW - box.clientHeight));
+    const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    box.scrollTo({ top: y, behavior: calm ? 'auto' : 'smooth' });
+  }
+
+  /** 縮到畫面放得下兩行；設定裡的大小當上限 */
+  function fitSheet() {
+    let zoom = prefs.zoom / 100;
+    if (sheet.zoom !== zoom) sheet.render(zoom);
+    for (let i = 0; i < 4; i++) {
+      const { lines } = sheet;
+      const need = Math.max(0, ...lines.slice(1).map((l, k) => l.bottom - lines[k].top)) + LINE_ABOVE + LINE_BELOW;
+      const room = $('sheetBox').clientHeight;
+      if (need <= room || zoom <= MIN_ZOOM) return;
+      zoom = Math.max(MIN_ZOOM, Math.min(zoom - 0.03, zoom * (room / need)));
+      sheet.render(zoom);
     }
   }
 
@@ -504,11 +541,17 @@
       r = g.judge.noteOn(e.midi, t, e.vel);
       const evs = g.piece.events;
       if (r.jumpedBack) {
-        stage.rewind(r.ev);
+        stage.rewind(r.from);
         g.trail = [];
         breakCombo(g);
-        if (g.sheetOn) for (const ev of evs.slice(r.ev)) for (const n of ev.notes) sheet.mark(n, null);
-      } else if (r.type === 'hit' && r.prev >= 0) {
+        if (g.sheetOn) for (const ev of evs.slice(r.from)) for (const n of ev.notes) sheet.mark(n, null);
+      }
+      for (const { note } of r.late) {
+        stage.state.set(note.id, 'hit');
+        g.hits++;
+        if (g.sheetOn) sheet.mark(note, 'hit');
+      }
+      if (!r.jumpedBack && r.type === 'hit' && r.prev >= 0) {
         for (const ev of evs.slice(r.prev, r.ev)) for (const n of ev.notes) if (!stage.state.has(n.id)) {
           stage.miss(n);
           g.bad++;
@@ -927,6 +970,9 @@
   $('zoom').addEventListener('input', (e) => { prefs.zoom = Number(e.target.value); savePrefs(); drawSettings(); });
   for (const r of document.querySelectorAll('input[name="labels"]')) r.addEventListener('change', () => { prefs.labels = r.value; savePrefs(); });
 
+  // 聲音被系統中斷（換藍牙輸出、來電）後，點畫面任何地方都能救回來
+  for (const type of ['pointerup', 'touchend']) addEventListener(type, () => { if (Sound.ctx && !Sound.alive()) { Sound.unlock(); if (game) game.muted = false; } }, true);
+
   let dragDepth = 0;
   addEventListener('dragenter', (e) => { if (screen() === 'home' && e.dataTransfer?.types.includes('Files')) { dragDepth++; document.body.classList.add('drop'); } });
   addEventListener('dragleave', () => { if (--dragDepth <= 0) { dragDepth = 0; document.body.classList.remove('drop'); } });
@@ -941,7 +987,7 @@
   let resizeTimer;
   addEventListener('resize', () => {
     clearTimeout(resizeTimer);
-    resizeTimer = setTimeout(() => { if (game?.sheetOn) { sheet.render(); game.cursorEv = null; game.system = null; } }, 200);
+    resizeTimer = setTimeout(() => { if (game?.sheetOn) { sheet.render(prefs.zoom / 100); fitSheet(); Object.assign(game, { cursorEv: null, system: null, scrollLine: undefined, firstLine: undefined }); } }, 200);
   });
 
   globalThis.PQ = { start, setBpm, get game() { return game; }, get report() { return lastReport?.r; }, prefs, section, records, importFiles };

@@ -221,6 +221,65 @@ test('自由彈：退回重彈與停頓能跟上，只影響流暢', () => {
   });
 });
 
+/** 常彈錯、會重試或退回幾拍的練習者；每個音都帶著真正的位置 ev */
+function learner(piece, seed, { stumble, back }) {
+  const r = (() => { let a = seed; return () => { a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 2 ** 32; }; })();
+  const out = [];
+  let t = 0;
+  let tries = 0;
+  for (let i = 0; i < piece.events.length;) {
+    const bad = tries < 4 && r() < stumble;
+    for (const n of piece.events[i].notes) out.push({ midi: n.midi + (bad && r() < 0.6 ? [-2, -1, 1, 2][Math.floor(r() * 4)] : 0), vel: 70, t: t + r() * 0.05, ev: i });
+    t += 0.5 + r() * 0.1 + (bad ? 0.6 + r() : 0);
+    const next = bad ? r() : 1;
+    tries = bad ? tries + 1 : 0;
+    if (next < 0.45) continue;
+    if (next < 0.45 + back) i = Math.max(0, i - 1 - Math.floor(r() * 6));
+    else { i++; tries = 0; }
+  }
+  return out.sort((a, b) => a.t - b.t);
+}
+
+test('自由彈：試彈與重複音型不會讓位置亂跳', () => {
+  // 主題＋旋律相同的變奏：伴奏從和弦改成分解和弦，彈錯時最容易被誤認成另一段
+  const tune = ['GABG', 'CBAA', 'FGAF', 'EEGG', 'AGFE', 'DEFF', 'EFDD', 'CCCC'];
+  const chords = ['CEG', 'FAC', 'DFA', 'CEG', 'FAC', 'DFA', 'BDG', 'CEG'];
+  const left = (c, broken) => [0, 1, 2, 3].map((b) => (broken ? N(c[b % 3], 3, 1) : b ? N(c[1], 3, 1) + N(c[2], 3, 1).replace('<note>', '<note><chord/>') : N(c[0], 3, 1))).join('');
+  const bars = [false, true].flatMap((broken) => tune.map((m, i) => [...m].map((s) => N(s, 4, 1)).join('') + '<backup><duration>4</duration></backup>' + left(chords[i], broken)));
+  const vari = C.buildPiece(C.parseMusicXml(wrap(bars.map((b, i) => `<measure number="${i + 1}">${i ? '' : ATTR}${b}</measure>`).join(''))));
+  let far = 0;
+  let runs = 0;
+  for (const piece of [vari, ...songs.map((_, i) => C.buildPiece(load(i)))]) for (let seed = 1; seed <= 15; seed++) {
+    const f = new C.Follower(piece);
+    let pos = -1;
+    for (const p of learner(piece, seed, { stumble: 0.2, back: 0.3 })) {
+      const r = f.noteOn(p.midi, p.t, p.vel);
+      if (Math.abs(r.ev - pos) > 8 && Math.abs(r.ev - p.ev) > 8) far++;
+      pos = r.ev;
+    }
+    runs++;
+  }
+  console.log(`${runs} 次彈奏，誤跳超過 8 個 event 共 ${far} 次`);
+  assert.ok(far <= 6, `誤跳 ${far} 次`);
+});
+
+test('自由彈：真的退回或跳段，幾個音內就跟上，並補認前面的音', () => {
+  const piece = C.buildPiece(load(2));
+  const at = (i) => piece.events[i].notes.map((n) => n.midi);
+  for (const [from, to] of [[30, 12], [30, 24], [12, 30]]) {
+    const f = new C.Follower(piece);
+    let t = 0;
+    let late = 0;
+    const play = (i) => { for (const m of at(i)) late += f.noteOn(m, t, 70).late.length; t += 0.5; };
+    for (let i = 0; i <= from; i++) play(i);
+    assert.equal(late, 0);
+    let i = to;
+    for (play(i); f.pos !== i && i < to + 9; play(++i));
+    assert.equal(f.pos, i, `${from}→${to} 跟不上`);
+    assert.ok(late >= 2, `${from}→${to} 只補認 ${late} 個音`);
+  }
+});
+
 test('錯音會標在正確的小節', () => {
   const piece = C.buildPiece(load(2));
   const perf = C.simulate(piece, { velSd: 3 });

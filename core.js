@@ -653,9 +653,12 @@
     }
   }
 
-  const COST = { wrong: 2.2, skip: 1.2, unfinished: 0.6, late: 0.7, restrike: 2, near: 3.5, far: 5.5, free: 0.3 };
+  const COST = { wrong: 2.2, skip: 1.2, unfinished: 0.6, late: 0.7, restrike: 2, near: 3.5, back: 6.5, ahead: 9, free: 0.3 };
   const MAX_SKIP = 8;
   const NEAR = 8;
+  // 即時位置：一次移動超過 REACH 個 event 就算「跳」，要連續幾個音都支持才跟過去
+  const REACH = 3;
+  const CONFIRM = { near: 3, far: 5 }; // near：退回 NEAR 個 event 以內，練習時最常見
   const ENTER = 0;
   const STAY = 1;
   const RESTRIKE = 2;
@@ -664,6 +667,9 @@
    * 自由彈模式：不管速度，靠音高找出「現在彈到譜的哪裡」。
    * 作法是 online Viterbi：狀態＝譜上第幾個 event，容許彈錯、漏音、停頓、退回重彈。
    * 彈的當下給即時位置；結束時回溯整條路徑，得到前後一致的對齊。
+   *
+   * 伴奏音型和變奏的旋律常常重複，試彈幾個音很容易剛好像別的小節，所以：
+   * 遠距離的跳（back、ahead）代價很高；state 是目前最可能的位置，pos 是確認過、給畫面用的位置。
    */
   class Follower {
     constructor(piece) {
@@ -676,6 +682,8 @@
       this.mask = new Int32Array(n);
       for (let j = 0; j < n; j++) this.cost[j] = Math.min(3, j * COST.skip);
       this.state = -1;
+      this.pos = -1;
+      this.doubt = 0;
     }
     noteOn(midi, t, vel) {
       const { n, cost, mask, piece } = this;
@@ -716,7 +724,7 @@
               if (cost[k] < c) take(cost[k] + leave(k) + s * COST.skip, k, ENTER);
             }
             for (let k = j + 1; k <= j + NEAR && k < n; k++) take(cost[k] + COST.near - ease, k, ENTER);
-            take(cost[gBest] + COST.far - ease, gBest, ENTER);
+            take(cost[gBest] + (gBest > j ? COST.back : COST.ahead) - ease, gBest, ENTER);
           }
         }
         next[j] = c;
@@ -729,23 +737,44 @@
       const base = next[best];
       for (let j = 0; j < n; j++) next[j] -= base;
 
-      const prev = this.state;
-      const ev = piece.events[best];
-      const inEvent = ev.pitches.has(midi);
-      const fresh = how[best] !== STAY;
-      const hit = inEvent && (fresh || !(mask[best] & (1 << ev.pitches.get(midi))));
       this.cost = next;
       this.mask = nextMask;
       this.back.push(back);
       this.how.push(how);
       this.played.push({ midi, t, vel });
       this.state = best;
+
+      const prev = this.pos;
+      const ev = piece.events[best];
+      const need = best < prev && prev - best <= NEAR ? CONFIRM.near : CONFIRM.far;
+      if (prev >= 0 && Math.abs(best - prev) > REACH && ++this.doubt < need) {
+        return { type: 'unsure', ev: prev, prev, midi, note: null, jumpedBack: false, late: [] };
+      }
+      // 剛確認跳過來：前幾個沒把握的音，照現在的路徑補認
+      const caught = this.doubt ? this.recent(this.doubt) : [];
+      this.doubt = 0;
+      this.pos = best;
+      const fresh = how[best] !== STAY;
+      const hit = ev.pitches.has(midi) && (fresh || !(mask[best] & (1 << ev.pitches.get(midi))));
+      const from = caught.length ? Math.min(best, caught[0].ev) : best;
       return {
         type: hit ? 'hit' : ev.free.has(midi) ? 'free' : 'wrong',
-        ev: best, prev, midi,
+        ev: best, prev, midi, late: caught, from,
         note: hit ? ev.notes[ev.pitches.get(midi)] : null,
-        jumpedBack: prev >= 0 && (best < prev || (best === prev && how[best] === RESTRIKE)),
+        jumpedBack: prev >= 0 && (from < prev || (best === prev && how[best] === RESTRIKE)),
       };
+    }
+    /** 最後一個音之前的 count 個音，在目前最佳路徑上彈對了哪些 */
+    recent(count) {
+      const out = [];
+      let j = this.state;
+      for (let t = this.played.length - 1, c = 0; t > 0 && c < count; t--, c++) {
+        j = this.back[t][j];
+        const ev = this.piece.events[j];
+        const k = ev.pitches.get(this.played[t - 1].midi);
+        if (k !== undefined) out.unshift({ ev: j, note: ev.notes[k] });
+      }
+      return out;
     }
     /** 錯音沒有對應的譜，用前後彈對的音在時間上內插，推估它原本該是哪個 event */
     locate(x, visits) {
@@ -761,7 +790,7 @@
       return best;
     }
     get finished() {
-      if (this.state !== this.n - 1) return false;
+      if (this.state !== this.n - 1 || this.pos !== this.state) return false;
       const need = this.piece.events[this.n - 1].notes.length;
       return this.mask[this.n - 1] === 2 ** need - 1;
     }
