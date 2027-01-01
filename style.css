@@ -198,7 +198,10 @@ select:hover { border-color: var(--cyan-dim); }
 #play.pick #sheetBox { touch-action: pan-y; cursor: pointer; }
 /* 看譜：整個畫面都是譜，一次翻一頁 */
 #play.read #sheetBox { bottom: 0; overflow: hidden; cursor: pointer; }
-#play.read :is(#stage, #sheetCursor, #cue, .acc, #finishBtn, #pauseBtn), #play:not(.read) :is(#readMetro, #readExit) { display: none !important; }
+#play.read :is(#stage, #sheetCursor, #cue, .acc, #finishBtn, #pauseBtn), #play:not(.read) :is(#readMetro, #readExit, #readPrev, #readNext) { display: none !important; }
+#play.read .hud-left { align-items: center; }
+#play.read .hud { grid-template-columns: auto minmax(60px, 1fr) auto; }
+.hud-left button span { color: inherit; margin: 0 5px; }
 #play.read #sheetPaper { padding-bottom: 100vh; }
 #readMetro[aria-pressed='false'] { background: transparent; border-color: var(--border-hi); color: var(--text-2); }
 #sheetPaper { position: relative; padding: 0 12px 40vh; }
@@ -279,7 +282,10 @@ body.drop::after { content: '放開就匯入'; position: fixed; inset: 14px; bor
   #counts { column-gap: 22px; }
   .hud { grid-template-columns: 1fr auto; gap: 8px 16px; }
   .hud-mid { grid-column: 1 / -1; grid-row: 2; }
-  #hudTitle { display: none; }
+  #hudTitle, .hud-left button span { display: none; }
+  #play.read .hud { grid-template-columns: 1fr auto; padding-inline: 12px; }
+  #play.read .hud :is(.hud-left, .hud-right) { gap: 7px; }
+  #play.read .hud .key { padding-inline: 11px; min-width: 42px; }
   #sheetBox { top: 76px; }
   #cue { font-size: 20px; }
 }

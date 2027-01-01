@@ -737,7 +737,7 @@
     readMetro();
     navigator.wakeLock?.request('screen').then((l) => { wakeLock = l; }, () => {});
     requestAnimationFrame(readFrame);
-    if (reader.pages.length > 1) toast('點畫面換下一頁，點左邊回上一頁。', 3000);
+    if (reader.pages.length > 1) toast('點畫面或往左滑到下一頁，點左邊或往右滑回上一頁。', 4000);
   }
 
   /** 照畫面高度分頁，每頁都是完整的幾行；measure＝要停在哪一小節那頁 */
@@ -773,11 +773,25 @@
     const cut = b < lines.length - 1 ? `${$('sheet').offsetHeight - (lines[b + 1].top - 34)}px` : '-100px';
     $('sheet').style.clipPath = `inset(${a ? `${top + 16}px` : '-100px'} 0 ${cut} 0)`;
     $('sheetBox').scrollTop = a ? $('sheet').offsetTop + top : 0;
+    $('readPrev').disabled = i === 0;
+    $('readNext').disabled = i === pages.length - 1;
     $('hudBar').textContent = `第 ${i + 1}／${pages.length} 頁`;
     $('progress').style.transform = `scaleX(${(i + 1) / pages.length})`;
   }
 
+  /** 往左滑下一頁、往右滑上一頁 */
+  let swipe = null;
+  function readSwipe(e) {
+    const from = swipe;
+    swipe = null;
+    if (!reader || !from) return;
+    const dx = e.clientX - from.x;
+    if (Math.abs(dx) < 50 || Math.abs(dx) < Math.abs(e.clientY - from.y)) return;
+    reader.swiped = performance.now();
+    showPage(reader.page + (dx < 0 ? 1 : -1));
+  }
   function readTap(e) {
+    if (performance.now() - (reader.swiped || -1e9) < 400) return; // 滑完放開也會送出 click，不要翻兩次
     const box = $('sheetBox').getBoundingClientRect();
     showPage(reader.page + (e.clientX - box.left < box.width * 0.3 ? -1 : 1));
   }
@@ -1166,6 +1180,11 @@
   $('openSettings').addEventListener('click', () => { drawSettings(); $('settings').showModal(); });
   $('piano').addEventListener('change', (e) => { prefs.piano = e.target.checked; savePrefs(); });
   $('sheetBox').addEventListener('click', (e) => { if (reader) readTap(e); else pick(e); });
+  $('sheetBox').addEventListener('pointerdown', (e) => { swipe = reader && e.isPrimary ? { x: e.clientX, y: e.clientY } : null; });
+  $('sheetBox').addEventListener('pointerup', readSwipe);
+  $('sheetBox').addEventListener('pointercancel', () => { swipe = null; });
+  $('readPrev').addEventListener('click', () => showPage(reader.page - 1));
+  $('readNext').addEventListener('click', () => showPage(reader.page + 1));
   $('readExit').addEventListener('click', goHome);
   $('readMetro').addEventListener('click', () => { prefs.readMetro = !prefs.readMetro; savePrefs(); Sound.unlock(); readMetro(); });
   $('offset').addEventListener('input', (e) => { prefs.offset = Number(e.target.value); savePrefs(); drawSettings(); });
