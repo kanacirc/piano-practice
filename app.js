@@ -737,7 +737,7 @@
     readMetro();
     navigator.wakeLock?.request('screen').then((l) => { wakeLock = l; }, () => {});
     requestAnimationFrame(readFrame);
-    if (reader.pages.length > 1) toast('點畫面或往左滑到下一頁，點左邊或往右滑回上一頁。', 4000);
+    if (reader.pages.length > 1) toast('點畫面或往左、往上滑到下一頁，點左邊或往右、往下滑回上一頁。', 4000);
   }
 
   /** 照畫面高度分頁，每頁都是完整的幾行；measure＝要停在哪一小節那頁 */
@@ -779,16 +779,18 @@
     $('progress').style.transform = `scaleX(${(i + 1) / pages.length})`;
   }
 
-  /** 往左滑下一頁、往右滑上一頁 */
+  /** 往左或往上滑到下一頁，往右或往下滑回上一頁 */
   let swipe = null;
   function readSwipe(e) {
     const from = swipe;
     swipe = null;
     if (!reader || !from) return;
     const dx = e.clientX - from.x;
-    if (Math.abs(dx) < 50 || Math.abs(dx) < Math.abs(e.clientY - from.y)) return;
+    const dy = e.clientY - from.y;
+    const move = Math.abs(dx) > Math.abs(dy) ? dx : dy;
+    if (Math.abs(move) < 50) return;
     reader.swiped = performance.now();
-    showPage(reader.page + (dx < 0 ? 1 : -1));
+    showPage(reader.page + (move < 0 ? 1 : -1));
   }
   function readTap(e) {
     if (performance.now() - (reader.swiped || -1e9) < 400) return; // 滑完放開也會送出 click，不要翻兩次
